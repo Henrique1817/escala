@@ -1,0 +1,572 @@
+import React, { useState } from 'react';
+import { X, Trash2, Sparkles, ArrowRight } from 'lucide-react';
+import {
+  Cargo,
+  ContractType,
+  Employee,
+  Setor,
+  StoreConfig,
+} from '../types/schedule';
+import { convert6x1To5x2Shift, calculateEmployeeMonthlyCost } from '../engine/scheduleEngine';
+import { WEEKDAY_NAMES, formatCurrencyBRL } from '../utils/time';
+
+interface EmployeeModalProps {
+  employee: Employee | null;
+  defaultCargoId?: string;
+  setores: Setor[];
+  cargos: Cargo[];
+  store: StoreConfig;
+  onSave: (emp: Employee) => void;
+  onDelete?: (empId: string) => void;
+  onClose: () => void;
+}
+
+export const EmployeeModal: React.FC<EmployeeModalProps> = ({
+  employee,
+  defaultCargoId,
+  setores,
+  cargos,
+  store,
+  onSave,
+  onDelete,
+  onClose,
+}) => {
+  const initialCargo =
+    cargos.find((c) => c.id === (employee?.cargoId ?? defaultCargoId)) ??
+    cargos[0];
+
+  const [name, setName] = useState(employee?.name ?? '');
+  const [cargoId, setCargoId] = useState(initialCargo?.id ?? '');
+  const [setorId, setSetorId] = useState(
+    employee?.setorId ?? initialCargo?.setorId ?? setores[0]?.id ?? ''
+  );
+  const [contractType, setContractType] = useState<ContractType>(
+    employee?.contractType ?? 'CLT'
+  );
+  const [salary, setSalary] = useState(employee?.salary ?? 2250);
+  const [includeCltCharges, setIncludeCltCharges] = useState(
+    employee ? (employee.cltChargesPct ?? 0) > 0 : false
+  );
+  const [cltChargesPct, setCltChargesPct] = useState(
+    employee && employee.cltChargesPct > 0 ? employee.cltChargesPct : 70
+  );
+
+  // 6x1 fields
+  const [start6x1, setStart6x1] = useState(
+    employee?.current6x1.start ?? '08:00'
+  );
+  const [lunchStart6x1, setLunchStart6x1] = useState(
+    employee?.current6x1.lunchStart ?? '12:00'
+  );
+  const [lunchEnd6x1, setLunchEnd6x1] = useState(
+    employee?.current6x1.lunchEnd ?? '13:00'
+  );
+  const [end6x1, setEnd6x1] = useState(employee?.current6x1.end ?? '16:20');
+  const [weeklyHours6x1, setWeeklyHours6x1] = useState(
+    employee?.current6x1.weeklyHours ?? 44
+  );
+  const [restDay6x1, setRestDay6x1] = useState(
+    employee?.current6x1.restDayOfWeek ?? 0
+  );
+
+  // 5x2 rest days
+  const [restMode, setRestMode] = useState<'rotativa' | 'fixa'>(
+    employee?.restMode ?? 'rotativa'
+  );
+  const [rest5x2A, setRest5x2A] = useState(employee?.restDays5x2[0] ?? 0);
+  const [rest5x2B, setRest5x2B] = useState(employee?.restDays5x2[1] ?? 6);
+  const [shiftCode, setShiftCode] = useState(employee?.shiftCode ?? '1');
+
+  // PJ fields
+  const [pjNoFixedSchedule, setPjNoFixedSchedule] = useState(
+    employee ? employee.pjNoFixedSchedule : true
+  );
+  const [pjAvailability, setPjAvailability] = useState(
+    employee?.pjAvailability ?? 'Sob demanda / Horário flexível'
+  );
+  const [pjHourlyRate, setPjHourlyRate] = useState(employee?.pjHourlyRate ?? 45);
+
+  const handleCargoChange = (newCargoId: string) => {
+    setCargoId(newCargoId);
+    const found = cargos.find((c) => c.id === newCargoId);
+    if (found) setSetorId(found.setorId);
+  };
+
+  const draftEmployee: Employee = {
+    id: employee?.id ?? `emp-${Date.now()}`,
+    name: name.trim() || 'Novo Funcionário',
+    setorId,
+    cargoId,
+    contractType,
+    salary: Number(salary) || 0,
+    cltChargesPct:
+      contractType === 'CLT' && includeCltCharges
+        ? Number(cltChargesPct) || 0
+        : 0,
+    current6x1: {
+      start: start6x1,
+      lunchStart: lunchStart6x1,
+      lunchEnd: lunchEnd6x1,
+      end: end6x1,
+      weeklyHours: Number(weeklyHours6x1) || 44,
+      restDayOfWeek: Number(restDay6x1),
+    },
+    restDays5x2: [Number(rest5x2A), Number(rest5x2B)],
+    restMode,
+    optimizedShift5x2: undefined,
+    shiftCode: shiftCode || '1',
+    pjNoFixedSchedule: contractType === 'PJ' ? pjNoFixedSchedule : false,
+    pjAvailability: contractType === 'PJ' ? pjAvailability : undefined,
+    pjHourlyRate: contractType === 'PJ' ? Number(pjHourlyRate) || 0 : undefined,
+  };
+
+  const preview5x2 = convert6x1To5x2Shift(draftEmployee, store);
+  const totalCost = calculateEmployeeMonthlyCost(draftEmployee);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onSave(draftEmployee);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              {employee ? 'Editar Funcionário' : 'Adicionar Funcionário'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              Configure setor, cargo, regime (CLT ou PJ), salário e horário 6x1 atual.
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-5">
+          {/* Name & Code */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="sm:col-span-3">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Nome completo *
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ex: Maria Clara"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Turno (código)
+              </label>
+              <input
+                type="text"
+                maxLength={3}
+                value={shiftCode}
+                onChange={(e) => setShiftCode(e.target.value)}
+                placeholder="1"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          {/* Cargo & Setor */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Cargo
+              </label>
+              <select
+                value={cargoId}
+                onChange={(e) => handleCargoChange(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {cargos.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Setor
+              </label>
+              <select
+                value={setorId}
+                onChange={(e) => setSetorId(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {setores.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Contract Type & Salary */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Regime de contratação
+                </label>
+                <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setContractType('CLT')}
+                    className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                      contractType === 'CLT'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    CLT (Fixo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setContractType('PJ')}
+                    className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                      contractType === 'PJ'
+                        ? 'bg-purple-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    PJ (Flexível)
+                  </button>
+                </div>
+              </div>
+
+              <div className="text-right">
+                <div className="text-[11px] text-slate-500">
+                  Custo mensal estimado
+                </div>
+                <div className="text-base font-bold text-slate-900">
+                  {formatCurrencyBRL(totalCost)}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {contractType === 'CLT'
+                    ? 'Salário base mensal (R$)'
+                    : 'Valor mensal contrato PJ (R$)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={50}
+                  value={salary}
+                  onChange={(e) => setSalary(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {contractType === 'CLT' ? (
+                <div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 mb-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeCltCharges}
+                      onChange={(e) => setIncludeCltCharges(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>Encargos CLT (%)</span>
+                    <span className="text-[10px] font-normal text-slate-400">
+                      (opcional)
+                    </span>
+                  </label>
+                  {includeCltCharges ? (
+                    <input
+                      type="number"
+                      min={0}
+                      max={150}
+                      value={cltChargesPct}
+                      onChange={(e) => setCltChargesPct(Number(e.target.value))}
+                      placeholder="Ex: 70"
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  ) : (
+                    <div className="w-full px-3 py-2 text-xs text-slate-400 bg-slate-100 border border-slate-200 rounded-lg">
+                      Não aplicado (apenas salário base)
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Valor hora PJ (opcional, R$)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={pjHourlyRate}
+                    onChange={(e) => setPjHourlyRate(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* PJ Flexible Options */}
+          {contractType === 'PJ' && (
+            <div className="p-4 rounded-xl bg-purple-50/70 border border-purple-200 space-y-3">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pjNoFixedSchedule}
+                  onChange={(e) => setPjNoFixedSchedule(e.target.checked)}
+                  className="mt-0.5 rounded border-purple-300 text-purple-600 focus:ring-purple-500"
+                />
+                <div>
+                  <span className="text-xs font-bold text-purple-900 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    PJ sem horário fixo (alocação flexível / sob demanda)
+                  </span>
+                  <p className="text-[11px] text-purple-700 mt-0.5">
+                    Não segue regra rígida de 6x1 ou 5x2. Você pode alocar turnos
+                    pontuais diretamente na linha do tempo do dia.
+                  </p>
+                </div>
+              </label>
+
+              {pjNoFixedSchedule && (
+                <div>
+                  <label className="block text-xs font-semibold text-purple-900 mb-1">
+                    Observação de disponibilidade
+                  </label>
+                  <input
+                    type="text"
+                    value={pjAvailability}
+                    onChange={(e) => setPjAvailability(e.target.value)}
+                    placeholder="Ex: Disponível seg a sex à tarde"
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-purple-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6x1 Current Schedule & 5x2 Conversion */}
+          {(!pjNoFixedSchedule || contractType === 'CLT') && (
+            <div className="space-y-4">
+              <div>
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5">
+                  Horário Atual na Escala 6x1
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Entrada
+                    </label>
+                    <input
+                      type="time"
+                      value={start6x1}
+                      onChange={(e) => setStart6x1(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Início Almoço
+                    </label>
+                    <input
+                      type="time"
+                      value={lunchStart6x1}
+                      onChange={(e) => setLunchStart6x1(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Fim Almoço
+                    </label>
+                    <input
+                      type="time"
+                      value={lunchEnd6x1}
+                      onChange={(e) => setLunchEnd6x1(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Saída
+                    </label>
+                    <input
+                      type="time"
+                      value={end6x1}
+                      onChange={(e) => setEnd6x1(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      Regra de Folgas
+                    </span>
+                    <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setRestMode('rotativa')}
+                        className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                          restMode === 'rotativa'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Rotativa (semanal)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRestMode('fixa')}
+                        className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                          restMode === 'fixa'
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Fixa
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Carga semanal 6x1 (h)
+                      </label>
+                      <input
+                        type="number"
+                        min={20}
+                        max={48}
+                        value={weeklyHours6x1}
+                        onChange={(e) => setWeeklyHours6x1(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        {restMode === 'rotativa'
+                          ? 'Folga inicial 6x1 (Sem. 1)'
+                          : 'Folga fixa na 6x1'}
+                      </label>
+                      <select
+                        value={restDay6x1}
+                        onChange={(e) => setRestDay6x1(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                      >
+                        {WEEKDAY_NAMES.map((d, i) => (
+                          <option key={i} value={i}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        {restMode === 'rotativa'
+                          ? '2 Folgas iniciais 5x2 (Sem. 1)'
+                          : '2 Folgas fixas na 5x2'}
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <select
+                          value={rest5x2A}
+                          onChange={(e) => setRest5x2A(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          {WEEKDAY_NAMES.map((d, i) => (
+                            <option key={i} value={i}>
+                              {d.slice(0, 3)}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={rest5x2B}
+                          onChange={(e) => setRest5x2B(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          {WEEKDAY_NAMES.map((d, i) => (
+                            <option key={i} value={i}>
+                              {d.slice(0, 3)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  {restMode === 'rotativa' && (
+                    <p className="text-[11px] text-slate-500">
+                      Na escala rotativa, os dias de folga avançam +1 dia da semana automaticamente a cada semana do mês.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Automatic conversion preview */}
+              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-blue-900">
+                  Prévia da conversão automática 6x1 <ArrowRight className="w-3.5 h-3.5 inline mx-1" /> 5x2 ({store.targetWeeklyHours5x2}h/sem):
+                </span>
+                <span className="font-mono font-bold text-blue-800 bg-white px-2.5 py-1 rounded-md border border-blue-200">
+                  {preview5x2.start}–{preview5x2.lunchStart} / {preview5x2.lunchEnd}–{preview5x2.end}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Footer */}
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+            {employee && onDelete ? (
+              <button
+                type="button"
+                onClick={() => onDelete(employee.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                Excluir
+              </button>
+            ) : (
+              <div />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs"
+              >
+                Salvar Funcionário
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
