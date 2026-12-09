@@ -10,6 +10,7 @@ import {
   StoreConfig,
 } from './types/schedule';
 import {
+  DATA_SEED_VERSION,
   INITIAL_CARGOS,
   INITIAL_EMPLOYEES,
   INITIAL_OVERRIDES,
@@ -44,7 +45,7 @@ import {
   QuickPjCoverRequest,
 } from './components/QuickPjCoverModal';
 
-const STORAGE_KEY = 'simulador_escala_5x2_v5';
+const STORAGE_KEY = `simulador_escala_5x2_v${DATA_SEED_VERSION}`;
 
 interface AppSnapshot {
   store: StoreConfig;
@@ -52,6 +53,18 @@ interface AppSnapshot {
   cargos: Cargo[];
   employees: Employee[];
   overrides: DayOverridesMap;
+  seedVersion?: number;
+}
+
+function buildSeedSnapshot(): AppSnapshot {
+  return {
+    seedVersion: DATA_SEED_VERSION,
+    store: INITIAL_STORE,
+    setores: INITIAL_SETORES,
+    cargos: INITIAL_CARGOS,
+    employees: INITIAL_EMPLOYEES,
+    overrides: INITIAL_OVERRIDES,
+  };
 }
 
 function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
@@ -143,26 +156,35 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
 
 function loadInitialSnapshot(): AppSnapshot {
   try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ||
-      localStorage.getItem('simulador_escala_5x2_v4') ||
-      localStorage.getItem('simulador_escala_5x2_v3');
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed.store && parsed.setores && parsed.cargos && parsed.employees) {
-        return migrateEssentialDailyCargos(parsed);
+      // Só reaproveita cache local se for da mesma semente publicada no site
+      if (
+        parsed.seedVersion === DATA_SEED_VERSION &&
+        parsed.store &&
+        parsed.setores &&
+        parsed.cargos &&
+        parsed.employees
+      ) {
+        return migrateEssentialDailyCargos({
+          ...parsed,
+          seedVersion: DATA_SEED_VERSION,
+        });
       }
     }
   } catch {
     // ignore corrupted storage
   }
-  return {
-    store: INITIAL_STORE,
-    setores: INITIAL_SETORES,
-    cargos: INITIAL_CARGOS,
-    employees: INITIAL_EMPLOYEES,
-    overrides: INITIAL_OVERRIDES,
-  };
+  // Limpa versões antigas para o link sempre refletir a escala publicada
+  try {
+    for (let v = 1; v < DATA_SEED_VERSION; v++) {
+      localStorage.removeItem(`simulador_escala_5x2_v${v}`);
+    }
+  } catch {
+    // ignore
+  }
+  return buildSeedSnapshot();
 }
 
 export default function App() {
@@ -215,7 +237,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ store, setores, cargos, employees, overrides })
+      JSON.stringify({
+        seedVersion: DATA_SEED_VERSION,
+        store,
+        setores,
+        cargos,
+        employees,
+        overrides,
+      })
     );
   }, [store, setores, cargos, employees, overrides]);
 
@@ -462,18 +491,20 @@ export default function App() {
 
   const handleResetDemo = () => {
     pushHistory();
-    setStore(INITIAL_STORE);
-    setSetores(INITIAL_SETORES);
-    setCargos(INITIAL_CARGOS);
-    setEmployees(INITIAL_EMPLOYEES);
-    setOverrides(INITIAL_OVERRIDES);
+    const seed = buildSeedSnapshot();
+    setStore(seed.store);
+    setSetores(seed.setores);
+    setCargos(seed.cargos);
+    setEmployees(seed.employees);
+    setOverrides(seed.overrides);
     setSelectedSetorId('all');
     setOptimizationBanner(null);
   };
 
   const handleExportData = () => {
     const snapshot = {
-      version: 5,
+      version: DATA_SEED_VERSION,
+      seedVersion: DATA_SEED_VERSION,
       exportedAt: new Date().toISOString(),
       store,
       setores,
@@ -508,6 +539,7 @@ export default function App() {
           return;
         }
         const migrated = migrateEssentialDailyCargos({
+          seedVersion: DATA_SEED_VERSION,
           store: raw.store,
           setores: raw.setores,
           cargos: raw.cargos,
