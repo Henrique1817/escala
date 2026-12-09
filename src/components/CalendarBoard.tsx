@@ -157,11 +157,11 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                 })
               }
               disabled={employees.length === 0}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg disabled:opacity-40 transition-colors"
-              title="Gerar Matriz Grande em PDF"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40 transition-colors"
+              title="Baixar a matriz exatamente como na tela (HTML) e abrir para PDF"
             >
-              <Download className="w-3.5 h-3.5 text-blue-600" />
-              <span className="hidden sm:inline">Exportar PDF</span>
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Baixar escala</span>
             </button>
 
             {!focusedEmployee && (

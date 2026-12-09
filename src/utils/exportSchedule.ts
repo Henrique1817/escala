@@ -12,6 +12,18 @@ import {
   formatMinutesToColonDuration,
 } from './time';
 
+function downloadTextFile(content: string, filename: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function exportScheduleToPdf(params: {
   year: number;
   monthIndex: number;
@@ -339,10 +351,10 @@ export function exportScheduleToPdf(params: {
       display: flex;
       gap: 8px;
       justify-content: flex-end;
+      align-items: center;
+      flex-wrap: wrap;
     }
-    .btn-print {
-      background: #2563eb;
-      color: #fff;
+    .btn-print, .btn-download {
       border: none;
       padding: 8px 14px;
       border-radius: 8px;
@@ -350,6 +362,9 @@ export function exportScheduleToPdf(params: {
       font-weight: 700;
       cursor: pointer;
     }
+    .btn-download { background: #0f172a; color: #fff; }
+    .btn-print { background: #2563eb; color: #fff; }
+    .hint { font-size: 11px; color: #64748b; }
     @media print {
       .no-print { display: none !important; }
       body { padding: 0; }
@@ -358,7 +373,9 @@ export function exportScheduleToPdf(params: {
 </head>
 <body>
   <div class="no-print">
-    <button class="btn-print" onclick="window.print()">Salvar como PDF / Imprimir</button>
+    <button class="btn-download" type="button" id="btn-download-screen">Baixar esta tela</button>
+    <button class="btn-print" type="button" onclick="window.print()">Salvar como PDF / Imprimir</button>
+    <span class="hint">“Baixar esta tela” salva o arquivo HTML idêntico. Em PDF, escolha “Salvar como PDF” na impressão.</span>
   </div>
 
   <div class="header">
@@ -408,18 +425,43 @@ export function exportScheduleToPdf(params: {
   </div>
 
   <script>
-    window.addEventListener('load', () => {
-      setTimeout(() => window.print(), 250);
-    });
+    (function () {
+      var fileName = ${JSON.stringify(
+        `escala-folgas-${mode}-${MONTH_NAMES[monthIndex].toLowerCase()}-${year}.html`
+      )};
+      function downloadScreen() {
+        var blob = new Blob([document.documentElement.outerHTML], {
+          type: 'text/html;charset=utf-8',
+        });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+      var btn = document.getElementById('btn-download-screen');
+      if (btn) btn.addEventListener('click', downloadScreen);
+    })();
   </script>
 </body>
 </html>`;
 
-  const win = window.open('', '_blank', 'width=1280,height=850');
+  const fileBase = `escala-folgas-${mode}-${MONTH_NAMES[monthIndex].toLowerCase()}-${year}`;
+
+  // Baixa imediatamente a tela exata (mesmo HTML da prévia)
+  downloadTextFile(html, `${fileBase}.html`, 'text/html;charset=utf-8');
+
+  const win = window.open('', '_blank', 'width=1400,height=900');
   if (win) {
     win.document.open();
     win.document.write(html);
     win.document.close();
+  } else {
+    // Popup bloqueado: o HTML já foi baixado
+    console.warn('Popup bloqueado; arquivo HTML da escala já foi baixado.');
   }
 }
 
