@@ -126,92 +126,6 @@ function resolveBaseShift(
   return shift;
 }
 
-/**
- * Se um cargo obrigatório do dia ficaria sem ninguém, chama de volta quem
- * estaria de folga só pela regra (rotativa/fixa). Folga manual (override.isOff=true) é respeitada.
- */
-function enforceDailyRequiredCoverage(params: {
-  schedules: DayEmployeeSchedule[];
-  cargos: Cargo[];
-  overrides: DayOverridesMap;
-  day: number;
-  dayOfWeek: number;
-  mode: ScheduleMode;
-  store: StoreConfig;
-  isSatOrHoliday: boolean;
-  openMin: number;
-  closeMin: number;
-}): DayEmployeeSchedule[] {
-  const {
-    schedules,
-    cargos,
-    overrides,
-    day,
-    dayOfWeek,
-    mode,
-    store,
-    isSatOrHoliday,
-    openMin,
-    closeMin,
-  } = params;
-
-  const next = [...schedules];
-
-  for (const cargo of cargos) {
-    const min = getRequiredDailyMin(cargo);
-    if (min <= 0) continue;
-
-    const presentCount = () =>
-      next.filter((s) => s.cargo.id === cargo.id && isEmployeePresentOnDay(s))
-        .length;
-
-    if (presentCount() >= min) continue;
-
-    const candidates = next
-      .map((s, idx) => ({ s, idx }))
-      .filter(({ s }) => {
-        if (s.cargo.id !== cargo.id) return false;
-        if (isEmployeePresentOnDay(s)) return false;
-        if (s.isPjFlexible) return false;
-        const ov = overrides[s.employee.id]?.[day];
-        // Folga explícita do usuário: não forçar volta
-        if (ov?.isOff === true) return false;
-        return true;
-      })
-      // Prefere quem tem mais folgas no padrão / código de turno mais cedo
-      .sort((a, b) =>
-        (a.s.employee.shiftCode || '').localeCompare(b.s.employee.shiftCode || '')
-      );
-
-    for (const { s, idx } of candidates) {
-      if (presentCount() >= min) break;
-      const ov = overrides[s.employee.id]?.[day];
-      const shift = resolveBaseShift(
-        s.employee,
-        mode,
-        store,
-        dayOfWeek,
-        isSatOrHoliday,
-        openMin,
-        closeMin,
-        ov?.customShift
-      );
-      const shiftLabel =
-        dayOfWeek === 6 ? `S${s.employee.shiftCode}` : s.employee.shiftCode || '1';
-      next[idx] = {
-        ...s,
-        isOff: false,
-        isOvertime: false,
-        shift,
-        workedMinutes: getWorkedMinutes(shift),
-        shiftLabel,
-      };
-    }
-  }
-
-  return next;
-}
-
 function buildPjCoverShift(
   openMin: number,
   closeMin: number,
@@ -270,20 +184,12 @@ function autoCoverGapsWithFreePjs(params: {
 
   const isManualOff = (s: DayEmployeeSchedule) => ovOf(s.employee.id)?.isOff === true;
 
+  /** Só PJ flexível sem turno — NÃO usa folga 5x2 da semana (senão some a 2ª folga). */
   const isFreeFlexiblePj = (s: DayEmployeeSchedule) => {
     if (!s.isPjFlexible) return false;
     if (s.shift) return false;
     if (isManualOff(s)) return false;
     if (ovOf(s.employee.id)?.customShift) return false;
-    return true;
-  };
-
-  /** Folga só pela regra (rotativa) — pode ser chamado de volta */
-  const isRecallableOff = (s: DayEmployeeSchedule) => {
-    if (s.isPjFlexible && isFreeFlexiblePj(s)) return false;
-    if (!s.isOff) return false;
-    if (isManualOff(s)) return false;
-    if (s.employee.isSimulatedHire) return false;
     return true;
   };
 
@@ -312,32 +218,13 @@ function autoCoverGapsWithFreePjs(params: {
   };
 
   const pickCover = (cargoId: string): number => {
-    // 1) PJ flexível livre do mesmo cargo
-    let idx = next.findIndex(
+    // Só PJ flexível livre do MESMO cargo — não troca profissão para encaixar
+    return next.findIndex(
       (s) =>
         !used.has(s.employee.id) &&
         isFreeFlexiblePj(s) &&
         s.cargo.id === cargoId
     );
-    if (idx >= 0) return idx;
-    // 2) Qualquer PJ flexível livre
-    idx = next.findIndex(
-      (s) => !used.has(s.employee.id) && isFreeFlexiblePj(s)
-    );
-    if (idx >= 0) return idx;
-    // 3) Mesmo cargo de folga (regra) — "clique para escalar"
-    idx = next.findIndex(
-      (s) =>
-        !used.has(s.employee.id) &&
-        isRecallableOff(s) &&
-        s.cargo.id === cargoId
-    );
-    if (idx >= 0) return idx;
-    // 4) Qualquer um de folga (regra) para cobrir a falta
-    idx = next.findIndex(
-      (s) => !used.has(s.employee.id) && isRecallableOff(s)
-    );
-    return idx;
   };
 
   const assignCover = (
@@ -401,80 +288,19 @@ function autoCoverGapsWithFreePjs(params: {
 }
 
 /**
- * Converte o horário atual 6x1 (ex: 7h20/dia = 44h/sem) para 5x2 (ex: 8h24/dia = 42h/sem ou 8h/dia = 40h/sem)
+ * Turno 5x2: respeita exatamente entrada, almoço e saída do 6x1.
+ * Não altera horário para “encaixar” meta semanal nem cobertura.
  */
 export function convert6x1To5x2Shift(
   emp: Employee,
-  store: StoreConfig
+  _store: StoreConfig
 ): ShiftWindow {
-  if (emp.optimizedShift5x2) {
-    return emp.optimizedShift5x2;
-  }
   const s6 = emp.current6x1;
-  const storeOpen = parseTimeToMinutes(store.openTime);
-  const storeClose = parseTimeToMinutes(store.closeTime);
-
-  const targetDailyWorkMin = Math.round((store.targetWeeklyHours5x2 * 60) / 5); // 504 min (8h24) for 42h
-  const origLunchDur =
-    s6.lunchStart && s6.lunchEnd
-      ? Math.max(30, parseTimeToMinutes(s6.lunchEnd) - parseTimeToMinutes(s6.lunchStart))
-      : 60;
-
-  const origStart = parseTimeToMinutes(s6.start);
-  const origEnd = parseTimeToMinutes(s6.end);
-
-  const totalSpan = targetDailyWorkMin + origLunchDur;
-
-  // Decide se ancora na abertura ou no fechamento
-  const distToOpen = Math.abs(origStart - storeOpen);
-  const distToClose = Math.abs(storeClose - origEnd);
-
-  let newStart: number;
-  let newEnd: number;
-
-  if (distToOpen <= distToClose) {
-    newStart = Math.max(storeOpen, origStart);
-    newEnd = Math.min(storeClose, newStart + totalSpan);
-    if (newEnd - newStart < totalSpan) {
-      newStart = Math.max(storeOpen, newEnd - totalSpan);
-    }
-  } else {
-    newEnd = Math.min(storeClose, origEnd);
-    newStart = Math.max(storeOpen, newEnd - totalSpan);
-    if (newEnd - newStart < totalSpan) {
-      newEnd = Math.min(storeClose, newStart + totalSpan);
-    }
-  }
-
-  let lunchStart: number;
-  let lunchEnd: number;
-
-  if (s6.lunchStart && s6.lunchEnd) {
-    const origLStart = parseTimeToMinutes(s6.lunchStart);
-    const origLEnd = parseTimeToMinutes(s6.lunchEnd);
-    if (origLStart >= newStart + 60 && origLEnd <= newEnd - 60) {
-      // Respeita exatamente o horário de almoço definido pelo usuário
-      lunchStart = origLStart;
-      lunchEnd = origLEnd;
-    } else {
-      // Ajusta apenas se sair dos limites do novo turno
-      lunchStart = Math.max(
-        newStart + 60,
-        Math.min(newEnd - origLunchDur - 60, origLStart)
-      );
-      lunchEnd = lunchStart + origLunchDur;
-    }
-  } else {
-    lunchStart =
-      newStart + Math.floor((newEnd - newStart - origLunchDur) / 2);
-    lunchEnd = lunchStart + origLunchDur;
-  }
-
   return {
-    start: formatMinutesToTime(newStart),
-    lunchStart: formatMinutesToTime(lunchStart),
-    lunchEnd: formatMinutesToTime(lunchEnd),
-    end: formatMinutesToTime(newEnd),
+    start: s6.start,
+    lunchStart: s6.lunchStart,
+    lunchEnd: s6.lunchEnd,
+    end: s6.end,
   };
 }
 
@@ -795,22 +621,8 @@ export function analyzeDay(params: {
     };
   });
 
-  // Garante balconista / atendente / farmacêutico (requiredDailyMin) no dia,
-  // ajustando folgas automáticas; folga manual continua valendo.
-  schedules = enforceDailyRequiredCoverage({
-    schedules,
-    cargos,
-    overrides,
-    day,
-    dayOfWeek,
-    mode,
-    store,
-    isSatOrHoliday,
-    openMin,
-    closeMin,
-  });
-
-  // Se ainda faltar cargo obrigatório e houver PJ/folga disponível, escala automaticamente
+  // Se faltar cargo obrigatório e houver PJ flexível livre, escala automaticamente.
+  // Não cancela folga 5x2 da semana (senão sobra só o domingo).
   const autoPj = autoCoverGapsWithFreePjs({
     schedules,
     cargos,
