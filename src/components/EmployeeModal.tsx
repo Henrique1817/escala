@@ -70,15 +70,18 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       store.saturdayOpenTime ??
       '09:00'
   );
+  const initialSatHasLunch = Boolean(
+    employee?.current6x1.saturday?.lunchStart &&
+      employee?.current6x1.saturday?.lunchEnd
+  );
+  const [satHasLunch, setSatHasLunch] = useState(
+    employee?.current6x1.saturday ? initialSatHasLunch : false
+  );
   const [satLunchStart6x1, setSatLunchStart6x1] = useState(
-    employee?.current6x1.saturday?.lunchStart ??
-      employee?.current6x1.lunchStart ??
-      '12:00'
+    employee?.current6x1.saturday?.lunchStart || '12:00'
   );
   const [satLunchEnd6x1, setSatLunchEnd6x1] = useState(
-    employee?.current6x1.saturday?.lunchEnd ??
-      employee?.current6x1.lunchEnd ??
-      '13:00'
+    employee?.current6x1.saturday?.lunchEnd || '13:00'
   );
   const [satEnd6x1, setSatEnd6x1] = useState(
     employee?.current6x1.saturday?.end ??
@@ -136,8 +139,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       saturday: hasSaturdayHours
         ? {
             start: satStart6x1,
-            lunchStart: satLunchStart6x1,
-            lunchEnd: satLunchEnd6x1,
+            lunchStart: satHasLunch ? satLunchStart6x1 : '',
+            lunchEnd: satHasLunch ? satLunchEnd6x1 : '',
             end: satEnd6x1,
           }
         : undefined,
@@ -462,9 +465,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                         setHasSaturdayHours(enabled);
                         if (enabled && !employee?.current6x1.saturday) {
                           setSatStart6x1(store.saturdayOpenTime ?? start6x1);
-                          setSatLunchStart6x1(lunchStart6x1);
-                          setSatLunchEnd6x1(lunchEnd6x1);
                           setSatEnd6x1(end6x1);
+                          setSatHasLunch(false);
                         }
                       }}
                       className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
@@ -474,51 +476,74 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                     </span>
                   </label>
                   {hasSaturdayHours && (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Entrada
-                        </label>
-                        <input
-                          type="time"
-                          value={satStart6x1}
-                          onChange={(e) => setSatStart6x1(e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
-                        />
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            Entrada
+                          </label>
+                          <input
+                            type="time"
+                            value={satStart6x1}
+                            onChange={(e) => setSatStart6x1(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            Saída
+                          </label>
+                          <input
+                            type="time"
+                            value={satEnd6x1}
+                            onChange={(e) => setSatEnd6x1(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Início Almoço
-                        </label>
+
+                      <label className="flex items-center gap-2 cursor-pointer">
                         <input
-                          type="time"
-                          value={satLunchStart6x1}
-                          onChange={(e) => setSatLunchStart6x1(e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
+                          type="checkbox"
+                          checked={!satHasLunch}
+                          onChange={(e) => setSatHasLunch(!e.target.checked)}
+                          className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
                         />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Fim Almoço
-                        </label>
-                        <input
-                          type="time"
-                          value={satLunchEnd6x1}
-                          onChange={(e) => setSatLunchEnd6x1(e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Saída
-                        </label>
-                        <input
-                          type="time"
-                          value={satEnd6x1}
-                          onChange={(e) => setSatEnd6x1(e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
-                        />
-                      </div>
+                        <span className="text-[11px] font-medium text-slate-700">
+                          Sem almoço no sábado
+                        </span>
+                      </label>
+
+                      {satHasLunch && (
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              Início Almoço
+                            </label>
+                            <input
+                              type="time"
+                              value={satLunchStart6x1}
+                              onChange={(e) =>
+                                setSatLunchStart6x1(e.target.value)
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              Fim Almoço
+                            </label>
+                            <input
+                              type="time"
+                              value={satLunchEnd6x1}
+                              onChange={(e) =>
+                                setSatLunchEnd6x1(e.target.value)
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
