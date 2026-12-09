@@ -278,13 +278,19 @@ export default function App() {
       empId: string;
       day: number;
       shift: ShiftWindow;
+      coversCargoId?: string;
     }[] = [];
 
     for (const da of dayAnalyses) {
       for (const a of da.autoPjAssignments ?? []) {
         const existing = overrides[a.empId]?.[da.day];
         if (existing?.customShift || existing?.isOff === true) continue;
-        patches.push({ empId: a.empId, day: da.day, shift: a.shift });
+        patches.push({
+          empId: a.empId,
+          day: da.day,
+          shift: a.shift,
+          coversCargoId: a.coversCargoId,
+        });
       }
     }
 
@@ -303,6 +309,7 @@ export default function App() {
             ...(next[p.empId]?.[p.day] || {}),
             isOff: false,
             customShift: p.shift,
+            coversCargoId: p.coversCargoId,
           },
         };
       }

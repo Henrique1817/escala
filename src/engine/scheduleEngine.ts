@@ -234,9 +234,13 @@ function buildPjCoverShift(
   };
 }
 
+function countsForCargo(s: DayEmployeeSchedule, cargoId: string): boolean {
+  return s.cargo.id === cargoId || s.coversCargoId === cargoId;
+}
+
 /**
- * Escala automaticamente PJs flexíveis livres para cobrir buracos de cargos
- * obrigatórios (mesmo cargo). Folga/manual explícita do PJ é respeitada.
+ * Escala automaticamente quem está disponível (PJ livre ou folga de regra)
+ * para cobrir buracos de cargos obrigatórios. Folga manual explícita é respeitada.
  */
 function autoCoverGapsWithFreePjs(params: {
   schedules: DayEmployeeSchedule[];
@@ -247,88 +251,150 @@ function autoCoverGapsWithFreePjs(params: {
   closeMin: number;
 }): {
   schedules: DayEmployeeSchedule[];
-  assignments: { empId: string; shift: ShiftWindow }[];
+  assignments: {
+    empId: string;
+    shift: ShiftWindow;
+    coversCargoId?: string;
+  }[];
 } {
   const { schedules, cargos, overrides, day, openMin, closeMin } = params;
   const next = [...schedules];
   const step = 10;
-  const assignments: { empId: string; shift: ShiftWindow }[] = [];
+  const assignments: {
+    empId: string;
+    shift: ShiftWindow;
+    coversCargoId?: string;
+  }[] = [];
 
-  const isFreePj = (s: DayEmployeeSchedule) => {
+  const ovOf = (empId: string) => overrides[empId]?.[day];
+
+  const isManualOff = (s: DayEmployeeSchedule) => ovOf(s.employee.id)?.isOff === true;
+
+  const isFreeFlexiblePj = (s: DayEmployeeSchedule) => {
     if (!s.isPjFlexible) return false;
     if (s.shift) return false;
-    if (s.isOff) return false;
-    const ov = overrides[s.employee.id]?.[day];
-    if (ov?.isOff === true) return false;
-    if (ov?.customShift) return false;
+    if (isManualOff(s)) return false;
+    if (ovOf(s.employee.id)?.customShift) return false;
+    return true;
+  };
+
+  /** Folga só pela regra (rotativa) — pode ser chamado de volta */
+  const isRecallableOff = (s: DayEmployeeSchedule) => {
+    if (s.isPjFlexible && isFreeFlexiblePj(s)) return false;
+    if (!s.isOff) return false;
+    if (isManualOff(s)) return false;
+    if (s.employee.isSimulatedHire) return false;
     return true;
   };
 
   const used = new Set<string>();
 
-  const takeFreePjSameCargo = (cargoId: string): number =>
-    next.findIndex(
+  const cargoCoverageAt = (cargoId: string, m: number) =>
+    next.filter(
       (s) =>
-        !used.has(s.employee.id) && isFreePj(s) && s.cargo.id === cargoId
-    );
+        countsForCargo(s, cargoId) &&
+        isEmployeePresentOnDay(s) &&
+        s.shift &&
+        isEmployeeWorkingAtMinute(s.shift, m)
+    ).length;
 
-  const assignPj = (idx: number, shift: ShiftWindow) => {
+  const findGaps = (cargo: Cargo) => {
+    const need = Math.max(
+      1,
+      cargo.minPerHour || 1,
+      getRequiredDailyMin(cargo)
+    );
+    const gapMins: number[] = [];
+    for (let m = openMin; m < closeMin; m += step) {
+      if (cargoCoverageAt(cargo.id, m) < need) gapMins.push(m);
+    }
+    return gapMins;
+  };
+
+  const pickCover = (cargoId: string): number => {
+    // 1) PJ flexível livre do mesmo cargo
+    let idx = next.findIndex(
+      (s) =>
+        !used.has(s.employee.id) &&
+        isFreeFlexiblePj(s) &&
+        s.cargo.id === cargoId
+    );
+    if (idx >= 0) return idx;
+    // 2) Qualquer PJ flexível livre
+    idx = next.findIndex(
+      (s) => !used.has(s.employee.id) && isFreeFlexiblePj(s)
+    );
+    if (idx >= 0) return idx;
+    // 3) Mesmo cargo de folga (regra) — "clique para escalar"
+    idx = next.findIndex(
+      (s) =>
+        !used.has(s.employee.id) &&
+        isRecallableOff(s) &&
+        s.cargo.id === cargoId
+    );
+    if (idx >= 0) return idx;
+    // 4) Qualquer um de folga (regra) para cobrir a falta
+    idx = next.findIndex(
+      (s) => !used.has(s.employee.id) && isRecallableOff(s)
+    );
+    return idx;
+  };
+
+  const assignCover = (
+    idx: number,
+    shift: ShiftWindow,
+    coverCargoId: string
+  ) => {
     const s = next[idx];
     used.add(s.employee.id);
+    const coversOther = s.cargo.id !== coverCargoId ? coverCargoId : undefined;
     next[idx] = {
       ...s,
       isOff: false,
       shift,
       workedMinutes: getWorkedMinutes(shift),
-      shiftLabel: 'PJ',
+      shiftLabel: s.isPjFlexible || coversOther ? 'PJ+' : s.employee.shiftCode || '1',
+      coversCargoId: coversOther,
     };
-    assignments.push({ empId: s.employee.id, shift });
+    assignments.push({
+      empId: s.employee.id,
+      shift,
+      coversCargoId: coversOther,
+    });
   };
 
-  // 1) Cargos obrigatórios sem ninguém no dia → PJ livre do mesmo cargo
-  for (const cargo of cargos) {
-    const needsDaily =
-      getRequiredDailyMin(cargo) > 0 || cargo.requiredWhileOpen;
-    if (!needsDaily) continue;
-
-    const present = next.filter(
-      (s) => s.cargo.id === cargo.id && isEmployeePresentOnDay(s)
-    ).length;
-    if (present > 0) continue;
-
-    const idx = takeFreePjSameCargo(cargo.id);
-    if (idx < 0) continue;
-    assignPj(idx, buildPjCoverShift(openMin, closeMin, openMin, closeMin));
-  }
-
-  // 2) Lacunas horárias em cargos obrigatórios → PJ livre do mesmo cargo
   for (const cargo of cargos) {
     if (!cargo.requiredWhileOpen && getRequiredDailyMin(cargo) <= 0) continue;
 
-    const gapMins: number[] = [];
-    for (let m = openMin; m < closeMin; m += step) {
-      const count = next.filter(
-        (s) =>
-          s.cargo.id === cargo.id &&
-          isEmployeePresentOnDay(s) &&
-          s.shift &&
-          isEmployeeWorkingAtMinute(s.shift, m)
-      ).length;
-      const need = Math.max(
-        1,
-        cargo.minPerHour || 1,
-        getRequiredDailyMin(cargo)
-      );
-      if (count < need) gapMins.push(m);
-    }
+    const gapMins = findGaps(cargo);
     if (gapMins.length === 0) continue;
 
-    const idx = takeFreePjSameCargo(cargo.id);
+    const idx = pickCover(cargo.id);
     if (idx < 0) continue;
 
     const gapStart = gapMins[0];
     const gapEnd = gapMins[gapMins.length - 1] + step;
-    assignPj(idx, buildPjCoverShift(openMin, closeMin, gapStart, gapEnd));
+    assignCover(
+      idx,
+      buildPjCoverShift(openMin, closeMin, gapStart, gapEnd),
+      cargo.id
+    );
+  }
+
+  // Segunda passagem: ainda pode restar buraco se a 1ª pessoa não cobriu tudo
+  for (const cargo of cargos) {
+    if (!cargo.requiredWhileOpen && getRequiredDailyMin(cargo) <= 0) continue;
+    const gapMins = findGaps(cargo);
+    if (gapMins.length === 0) continue;
+    const idx = pickCover(cargo.id);
+    if (idx < 0) continue;
+    const gapStart = gapMins[0];
+    const gapEnd = gapMins[gapMins.length - 1] + step;
+    assignCover(
+      idx,
+      buildPjCoverShift(openMin, closeMin, gapStart, gapEnd),
+      cargo.id
+    );
   }
 
   return { schedules: next, assignments };
@@ -601,6 +667,7 @@ export function analyzeDay(params: {
           shift: pjShift,
           workedMinutes: getWorkedMinutes(pjShift),
           shiftLabel: 'PJ',
+          coversCargoId: override.coversCargoId,
         };
       }
       return {
@@ -724,6 +791,7 @@ export function analyzeDay(params: {
       shift,
       workedMinutes,
       shiftLabel: isOvertime ? `${shiftLabel}+` : shiftLabel,
+      coversCargoId: override?.coversCargoId,
     };
   });
 
@@ -742,7 +810,7 @@ export function analyzeDay(params: {
     closeMin,
   });
 
-  // Se ainda faltar cargo obrigatório e houver PJ flexível livre, escala automaticamente
+  // Se ainda faltar cargo obrigatório e houver PJ/folga disponível, escala automaticamente
   const autoPj = autoCoverGapsWithFreePjs({
     schedules,
     cargos,
@@ -779,6 +847,10 @@ export function analyzeDay(params: {
       if (isEmployeeWorkingAtMinute(s.shift, m)) {
         totalAtM++;
         byCargoAtM[s.cargo.id] = (byCargoAtM[s.cargo.id] || 0) + 1;
+        if (s.coversCargoId) {
+          byCargoAtM[s.coversCargoId] =
+            (byCargoAtM[s.coversCargoId] || 0) + 1;
+        }
       }
     }
 
@@ -788,20 +860,26 @@ export function analyzeDay(params: {
     }
 
     for (const c of cargos) {
+      const need =
+        c.requiredWhileOpen || getRequiredDailyMin(c) > 0
+          ? Math.max(1, c.minPerHour || 1, getRequiredDailyMin(c))
+          : 0;
+      if (need <= 0) continue;
       const count = byCargoAtM[c.id] || 0;
-      if (c.requiredWhileOpen && count < Math.max(1, c.minPerHour)) {
-        // Verifica se é horário de almoço de alguém desse cargo
+      if (count < need) {
+        // Almoço do próprio cargo (ou de quem está cobrindo) → alerta de almoço, não "loja sem cargo"
         const someoneAtLunch = schedules.some((s) => {
-          if (s.cargo.id !== c.id || s.isOff || !s.shift) return false;
+          if (!countsForCargo(s, c.id) || s.isOff || !s.shift) return false;
           if (!s.shift.lunchStart || !s.shift.lunchEnd) return false;
           const ls = parseTimeToMinutes(s.shift.lunchStart);
           const le = parseTimeToMinutes(s.shift.lunchEnd);
           return m >= ls && m < le;
         });
 
-        if (c.alertLunchWithoutCover && someoneAtLunch) {
+        if (someoneAtLunch) {
+          if (!lunchAloneMap[c.id]) lunchAloneMap[c.id] = [];
           lunchAloneMap[c.id].push(m);
-        } else {
+        } else if (criticalGapsMap[c.id]) {
           criticalGapsMap[c.id].push(m);
         }
       }
@@ -813,7 +891,7 @@ export function analyzeDay(params: {
     const min = getRequiredDailyMin(c);
     if (min <= 0) continue;
     const present = schedules.filter(
-      (s) => s.cargo.id === c.id && isEmployeePresentOnDay(s)
+      (s) => countsForCargo(s, c.id) && isEmployeePresentOnDay(s)
     ).length;
     if (present < min) {
       if (!criticalGapsMap[c.id]) criticalGapsMap[c.id] = [];
@@ -835,7 +913,7 @@ export function analyzeDay(params: {
     }));
 
   const lunchAloneAlerts = cargos
-    .filter((c) => c.alertLunchWithoutCover && lunchAloneMap[c.id]?.length > 0)
+    .filter((c) => lunchAloneMap[c.id]?.length > 0)
     .map((c) => ({
       cargoName: c.name,
       intervals: mergeMinuteGaps(lunchAloneMap[c.id], step),

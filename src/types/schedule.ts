@@ -105,6 +105,8 @@ export interface DayEmployeeOverride {
   isOff?: boolean;
   customShift?: ShiftWindow;
   isOvertime?: boolean;
+  /** Quando um PJ/colaborador cobre lacuna de outro cargo obrigatório */
+  coversCargoId?: string;
 }
 
 export type DayOverridesMap = Record<string, Record<number, DayEmployeeOverride>>;
@@ -119,6 +121,8 @@ export interface DayEmployeeSchedule {
   shift: ShiftWindow | null;
   workedMinutes: number;
   shiftLabel: string; // "1", "2", "F", "S1", "PJ"
+  /** Cargo obrigatório que esta pessoa está cobrindo além do próprio (auto-cobertura) */
+  coversCargoId?: string;
 }
 
 export interface GapInterval {
@@ -140,8 +144,12 @@ export interface DayAnalysis {
   lunchAloneAlerts: { cargoName: string; intervals: GapInterval[] }[];
   alertCount: number;
   peakPeople: number;
-  /** PJs flexíveis que o motor escalou sozinho neste dia (para persistir em overrides) */
-  autoPjAssignments?: { empId: string; shift: ShiftWindow }[];
+  /** Pessoas que o motor escalou sozinho neste dia (para persistir em overrides) */
+  autoPjAssignments?: {
+    empId: string;
+    shift: ShiftWindow;
+    coversCargoId?: string;
+  }[];
 }
 
 export interface ScenarioCostSummary {
