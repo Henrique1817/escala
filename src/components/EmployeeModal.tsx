@@ -691,10 +691,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   </div>
 
                   <p className="text-[11px] text-slate-500">
-                    Todos têm exatamente 2 folgas/semana: domingo fixo
+                    Exatamente 2 folgas por semana (domingo→sábado): domingo
+                    fixo
                     {restMode === 'rotativa'
-                      ? ' e a 2ª folga avança +1 dia (seg–sáb) a cada semana.'
-                      : ' e a 2ª folga fixa no dia escolhido.'}
+                      ? ' + 1 dia (seg–sáb) que só muda no domingo seguinte.'
+                      : ' + 1 dia fixo (seg–sáb).'}
                   </p>
                 </div>
               </div>

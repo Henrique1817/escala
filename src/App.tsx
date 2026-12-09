@@ -272,6 +272,44 @@ export default function App() {
     overrides,
   ]);
 
+  // Persiste alocações automáticas de PJ livre → some a falta sem clicar em "Cobrir com PJ"
+  useEffect(() => {
+    const patches: {
+      empId: string;
+      day: number;
+      shift: ShiftWindow;
+    }[] = [];
+
+    for (const da of dayAnalyses) {
+      for (const a of da.autoPjAssignments ?? []) {
+        const existing = overrides[a.empId]?.[da.day];
+        if (existing?.customShift || existing?.isOff === true) continue;
+        patches.push({ empId: a.empId, day: da.day, shift: a.shift });
+      }
+    }
+
+    if (patches.length === 0) return;
+
+    setOverrides((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const p of patches) {
+        const cur = next[p.empId]?.[p.day];
+        if (cur?.customShift || cur?.isOff === true) continue;
+        changed = true;
+        next[p.empId] = {
+          ...(next[p.empId] || {}),
+          [p.day]: {
+            ...(next[p.empId]?.[p.day] || {}),
+            isOff: false,
+            customShift: p.shift,
+          },
+        };
+      }
+      return changed ? next : prev;
+    });
+  }, [dayAnalyses, overrides]);
+
   const currentDayAnalysis =
     dayAnalyses[safeSelectedDay - 1] ?? dayAnalyses[0];
 

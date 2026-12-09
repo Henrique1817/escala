@@ -16,6 +16,7 @@ import {
   formatMinutesToTime,
   getDayOfWeek,
   getDaysInMonth,
+  getSundayWeekIndexInMonth,
   parseTimeToMinutes,
 } from '../utils/time';
 
@@ -209,6 +210,128 @@ function enforceDailyRequiredCoverage(params: {
   }
 
   return next;
+}
+
+function buildPjCoverShift(
+  openMin: number,
+  closeMin: number,
+  gapStart: number,
+  gapEnd: number
+): ShiftWindow {
+  const start = Math.max(openMin, gapStart);
+  const end = Math.min(closeMin, Math.max(start + 60, gapEnd));
+  const span = end - start;
+  const needsLunch = span > 360;
+  const lunchDur = 60;
+  const lStart = needsLunch
+    ? start + Math.floor((span - lunchDur) / 2)
+    : 0;
+  return {
+    start: formatMinutesToTime(start),
+    lunchStart: needsLunch ? formatMinutesToTime(lStart) : '',
+    lunchEnd: needsLunch ? formatMinutesToTime(lStart + lunchDur) : '',
+    end: formatMinutesToTime(end),
+  };
+}
+
+/**
+ * Escala automaticamente PJs flexíveis livres para cobrir buracos de cargos
+ * obrigatórios (mesmo cargo). Folga/manual explícita do PJ é respeitada.
+ */
+function autoCoverGapsWithFreePjs(params: {
+  schedules: DayEmployeeSchedule[];
+  cargos: Cargo[];
+  overrides: DayOverridesMap;
+  day: number;
+  openMin: number;
+  closeMin: number;
+}): {
+  schedules: DayEmployeeSchedule[];
+  assignments: { empId: string; shift: ShiftWindow }[];
+} {
+  const { schedules, cargos, overrides, day, openMin, closeMin } = params;
+  const next = [...schedules];
+  const step = 10;
+  const assignments: { empId: string; shift: ShiftWindow }[] = [];
+
+  const isFreePj = (s: DayEmployeeSchedule) => {
+    if (!s.isPjFlexible) return false;
+    if (s.shift) return false;
+    if (s.isOff) return false;
+    const ov = overrides[s.employee.id]?.[day];
+    if (ov?.isOff === true) return false;
+    if (ov?.customShift) return false;
+    return true;
+  };
+
+  const used = new Set<string>();
+
+  const takeFreePjSameCargo = (cargoId: string): number =>
+    next.findIndex(
+      (s) =>
+        !used.has(s.employee.id) && isFreePj(s) && s.cargo.id === cargoId
+    );
+
+  const assignPj = (idx: number, shift: ShiftWindow) => {
+    const s = next[idx];
+    used.add(s.employee.id);
+    next[idx] = {
+      ...s,
+      isOff: false,
+      shift,
+      workedMinutes: getWorkedMinutes(shift),
+      shiftLabel: 'PJ',
+    };
+    assignments.push({ empId: s.employee.id, shift });
+  };
+
+  // 1) Cargos obrigatórios sem ninguém no dia → PJ livre do mesmo cargo
+  for (const cargo of cargos) {
+    const needsDaily =
+      getRequiredDailyMin(cargo) > 0 || cargo.requiredWhileOpen;
+    if (!needsDaily) continue;
+
+    const present = next.filter(
+      (s) => s.cargo.id === cargo.id && isEmployeePresentOnDay(s)
+    ).length;
+    if (present > 0) continue;
+
+    const idx = takeFreePjSameCargo(cargo.id);
+    if (idx < 0) continue;
+    assignPj(idx, buildPjCoverShift(openMin, closeMin, openMin, closeMin));
+  }
+
+  // 2) Lacunas horárias em cargos obrigatórios → PJ livre do mesmo cargo
+  for (const cargo of cargos) {
+    if (!cargo.requiredWhileOpen && getRequiredDailyMin(cargo) <= 0) continue;
+
+    const gapMins: number[] = [];
+    for (let m = openMin; m < closeMin; m += step) {
+      const count = next.filter(
+        (s) =>
+          s.cargo.id === cargo.id &&
+          isEmployeePresentOnDay(s) &&
+          s.shift &&
+          isEmployeeWorkingAtMinute(s.shift, m)
+      ).length;
+      const need = Math.max(
+        1,
+        cargo.minPerHour || 1,
+        getRequiredDailyMin(cargo)
+      );
+      if (count < need) gapMins.push(m);
+    }
+    if (gapMins.length === 0) continue;
+
+    const idx = takeFreePjSameCargo(cargo.id);
+    if (idx < 0) continue;
+
+    const gapStart = gapMins[0];
+    const gapEnd = gapMins[gapMins.length - 1] + step;
+    assignPj(idx, buildPjCoverShift(openMin, closeMin, gapStart, gapEnd));
+  }
+
+  return { schedules: next, assignments };
 }
 
 /**
@@ -444,6 +567,7 @@ export function analyzeDay(params: {
       lunchAloneAlerts: [],
       alertCount: 0,
       peakPeople: 0,
+      autoPjAssignments: [],
     };
   }
 
@@ -493,7 +617,9 @@ export function analyzeDay(params: {
     }
 
     // CLT (ou PJ com horário fixo)
-    const weekIndex = Math.floor((day - 1) / 7);
+    // Semana = domingo→sábado (não blocos 1–7 do mês), senão a 2ª folga
+    // muda no meio da semana e o funcionário fica com 3 folgas.
+    const weekIndex = getSundayWeekIndexInMonth(year, monthIndex, day);
     const isRotating = emp.restMode !== 'fixa';
 
     let isOff = false;
@@ -515,6 +641,7 @@ export function analyzeDay(params: {
       isOff = dayOfWeek === effectiveRest6x1;
     } else {
       // 5x2: domingo fixo (loja fechada) + exatamente 1 folga rotativa Mon–Sáb
+      // Na mesma semana dom–sáb a 2ª folga é a mesma → no máximo 2 folgas.
       const rotating = getRotatingSecondRestDay(emp, weekIndex);
       isOff = dayOfWeek === rotating;
     }
@@ -614,6 +741,17 @@ export function analyzeDay(params: {
     openMin,
     closeMin,
   });
+
+  // Se ainda faltar cargo obrigatório e houver PJ flexível livre, escala automaticamente
+  const autoPj = autoCoverGapsWithFreePjs({
+    schedules,
+    cargos,
+    overrides,
+    day,
+    openMin,
+    closeMin,
+  });
+  schedules = autoPj.schedules;
 
   // Análise minuto a minuto (passo de 10 min) durante horário efetivo da loja
   const step = 10;
@@ -742,6 +880,7 @@ export function analyzeDay(params: {
     lunchAloneAlerts,
     alertCount,
     peakPeople,
+    autoPjAssignments: autoPj.assignments,
   };
 }
 

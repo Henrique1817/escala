@@ -64,3 +64,20 @@ export function getDaysInMonth(year: number, monthIndex: number): number {
 export function getDayOfWeek(year: number, monthIndex: number, day: number): number {
   return new Date(year, monthIndex, day).getDay();
 }
+
+/**
+ * Índice da semana domingo→sábado (0 = semana que contém o dia 1 do mês).
+ * Assim a 2ª folga rotativa só muda no domingo seguinte — nunca no meio da semana.
+ */
+export function getSundayWeekIndexInMonth(
+  year: number,
+  monthIndex: number,
+  day: number
+): number {
+  const dow = getDayOfWeek(year, monthIndex, day); // 0=Dom … 6=Sáb
+  // Dia do mês do domingo desta semana (pode ser ≤ 0 se a semana começou no mês anterior)
+  const sundayOfWeek = day - dow;
+  const firstDow = getDayOfWeek(year, monthIndex, 1);
+  const firstSunday = 1 - firstDow; // domingo da semana do dia 1
+  return Math.floor((sundayOfWeek - firstSunday) / 7);
+}

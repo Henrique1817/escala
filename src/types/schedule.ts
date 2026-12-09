@@ -140,6 +140,8 @@ export interface DayAnalysis {
   lunchAloneAlerts: { cargoName: string; intervals: GapInterval[] }[];
   alertCount: number;
   peakPeople: number;
+  /** PJs flexíveis que o motor escalou sozinho neste dia (para persistir em overrides) */
+  autoPjAssignments?: { empId: string; shift: ShiftWindow }[];
 }
 
 export interface ScenarioCostSummary {
