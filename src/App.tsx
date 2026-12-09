@@ -471,66 +471,6 @@ export default function App() {
     setOptimizationBanner(null);
   };
 
-  const handleExportData = () => {
-    const snapshot = {
-      version: 5,
-      exportedAt: new Date().toISOString(),
-      store,
-      setores,
-      cargos,
-      employees,
-      overrides,
-    };
-    const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    const safeName = store.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gi, '-')
-      .replace(/^-|-$/g, '');
-    link.href = url;
-    link.download = `escala-dados-${safeName || 'loja'}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportData = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const raw = JSON.parse(String(reader.result || '{}'));
-        if (!raw.store || !raw.employees || !raw.cargos || !raw.setores) {
-          alert('Arquivo inválido: não parece um export da escala.');
-          return;
-        }
-        const migrated = migrateEssentialDailyCargos({
-          store: raw.store,
-          setores: raw.setores,
-          cargos: raw.cargos,
-          employees: raw.employees,
-          overrides: raw.overrides || {},
-        });
-        pushHistory();
-        setStore(migrated.store);
-        setSetores(migrated.setores);
-        setCargos(migrated.cargos);
-        setEmployees(migrated.employees);
-        setOverrides(migrated.overrides);
-        setSelectedSetorId('all');
-        setOptimizationBanner(
-          'Dados importados com sucesso. Esta escala agora está neste navegador.'
-        );
-      } catch {
-        alert('Não foi possível ler o arquivo JSON.');
-      }
-    };
-    reader.readAsText(file);
-  };
-
   const handleOptimizeSchedule = () => {
     if (employees.length === 0) return;
     pushHistory();
@@ -589,8 +529,6 @@ export default function App() {
         }}
         onOptimizeSchedule={handleOptimizeSchedule}
         onResetDemo={handleResetDemo}
-        onExportData={handleExportData}
-        onImportData={handleImportData}
       />
 
       <main className="flex-1 px-4 lg:px-6 py-5 space-y-5 max-w-[1600px] w-full mx-auto">
