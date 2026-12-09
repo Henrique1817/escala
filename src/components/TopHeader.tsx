@@ -14,6 +14,8 @@ import {
   CalendarRange,
   Wand2,
   PieChart,
+  Download,
+  Upload,
 } from 'lucide-react';
 import {
   Cargo,
@@ -53,6 +55,8 @@ interface TopHeaderProps {
   onOpenAddEmployee: (cargoId?: string) => void;
   onOptimizeSchedule: () => void;
   onResetDemo: () => void;
+  onExportData: () => void;
+  onImportData: (file: File) => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -81,9 +85,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenAddEmployee,
   onOptimizeSchedule,
   onResetDemo,
+  onExportData,
+  onImportData,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -279,6 +286,37 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={onExportData}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 border border-slate-200 transition-colors"
+              title="Baixar os dados desta escala para abrir em outro computador"
+            >
+              <Download className="w-3.5 h-3.5 text-blue-600" />
+              <span className="hidden sm:inline">Exportar dados</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 border border-slate-200 transition-colors"
+              title="Carregar escala exportada de outro computador"
+            >
+              <Upload className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden sm:inline">Importar dados</span>
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportData(file);
+                e.target.value = '';
+              }}
+            />
 
             <button
               onClick={onResetDemo}
