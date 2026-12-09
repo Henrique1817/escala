@@ -144,8 +144,8 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
 
             <button
               type="button"
-              onClick={() =>
-                exportScheduleToPdf({
+              onClick={() => {
+                void exportScheduleToPdf({
                   year,
                   monthIndex,
                   mode,
@@ -154,14 +154,14 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                   cargos,
                   setores,
                   dayAnalyses,
-                })
-              }
+                });
+              }}
               disabled={employees.length === 0}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40 transition-colors"
-              title="Baixar a matriz exatamente como na tela (HTML) e abrir para PDF"
+              title="Baixar a matriz em PDF"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Baixar escala</span>
+              <span className="hidden sm:inline">Baixar PDF</span>
             </button>
 
             {!focusedEmployee && (

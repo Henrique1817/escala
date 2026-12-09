@@ -1,3 +1,5 @@
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
 import {
   Cargo,
   DayAnalysis,
@@ -24,7 +26,7 @@ function downloadTextFile(content: string, filename: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function exportScheduleToPdf(params: {
+export async function exportScheduleToPdf(params: {
   year: number;
   monthIndex: number;
   mode: ScheduleMode;
@@ -108,8 +110,10 @@ export function exportScheduleToPdf(params: {
             totalMin += sched.workedMinutes;
             const isPj = emp.contractType === 'PJ';
             return `<td class="${isPj ? 'cell-pj-shift' : 'cell-work'}">
-              <div class="t-in">${sched.shift.start}</div>
-              <div class="t-out">${sched.shift.end}</div>
+              <div class="t-shift">
+                <span class="t-in">${sched.shift.start}</span>
+                <span class="t-out">${sched.shift.end}</span>
+              </div>
             </td>`;
           }
 
@@ -152,9 +156,13 @@ export function exportScheduleToPdf(params: {
       const offNames = da.schedules
         .filter((s) => s.isOff)
         .map((s) => s.employee.name.split(' ')[0]);
-      return `<td class="cell-mgr-off">${
-        offNames.length > 0 ? offNames.join('<br/>') : '<span class="muted">—</span>'
-      }</td>`;
+      if (offNames.length === 0) {
+        return `<td class="cell-mgr-off"><span class="muted">—</span></td>`;
+      }
+      return `<td class="cell-mgr-off" title="${offNames.join(', ')}">
+        <span class="mgr-n">${offNames.length}</span>
+        <span class="mgr-names">${offNames.join(', ')}</span>
+      </td>`;
     })
     .join('');
 
@@ -237,8 +245,14 @@ export function exportScheduleToPdf(params: {
       gap: 5px;
       font-weight: 600;
     }
+    .export-root {
+      width: 2400px;
+      max-width: none;
+      background: #fff;
+    }
     table.matrix {
-      width: 100%;
+      width: 2400px;
+      min-width: 2400px;
       border-collapse: collapse;
       table-layout: fixed;
       font-size: 9px;
@@ -248,20 +262,32 @@ export function exportScheduleToPdf(params: {
       padding: 4px 2px;
       text-align: center;
       vertical-align: middle;
+      overflow: hidden;
+      word-break: keep-all;
+      overflow-wrap: normal;
+      hyphens: none;
     }
     table.matrix thead th {
       background: #f1f5f9;
       color: #1e293b;
       font-weight: 700;
     }
+    table.matrix thead th:not(.th-col-emp):not(.th-col-tot),
+    table.matrix tbody td:not(.col-emp):not(.col-tot) {
+      width: 58px;
+      min-width: 58px;
+      max-width: 58px;
+    }
     th.th-col-emp {
-      width: 155px;
+      width: 170px !important;
+      min-width: 170px !important;
       text-align: left !important;
       padding-left: 8px !important;
       font-size: 10px;
     }
     th.th-col-tot {
-      width: 62px;
+      width: 70px !important;
+      min-width: 70px !important;
       font-size: 9px;
     }
     th.th-sun { background: #eff6ff !important; color: #1d4ed8 !important; }
@@ -294,27 +320,69 @@ export function exportScheduleToPdf(params: {
       background: #dc2626;
       color: #ffffff;
       font-weight: 800;
-      font-size: 7.5px;
-      padding: 2px 3px;
+      font-size: 8px;
+      padding: 2px 4px;
       border-radius: 3px;
       letter-spacing: 0.02em;
+      white-space: nowrap;
     }
     .cell-pj { background: #faf5ff !important; }
     .badge-pj {
       font-size: 7.5px;
       font-weight: 700;
       color: #7e22ce;
+      white-space: nowrap;
     }
     .cell-work { background: #ffffff; }
     .cell-pj-shift { background: #faf5ff !important; }
-    .t-in { font-size: 8.5px; font-weight: 700; color: #0f172a; line-height: 1.15; }
-    .t-out { font-size: 8px; font-weight: 500; color: #475569; line-height: 1.15; }
+    .t-shift {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+      white-space: nowrap;
+    }
+    .t-in {
+      font-size: 8.5px;
+      font-weight: 700;
+      color: #0f172a;
+      line-height: 1.15;
+      white-space: nowrap;
+    }
+    .t-out {
+      font-size: 8px;
+      font-weight: 500;
+      color: #475569;
+      line-height: 1.15;
+      white-space: nowrap;
+    }
     .col-tot { background: #f8fafc; }
-    .tot-off { font-size: 8.5px; font-weight: 700; color: #b91c1c; }
-    .tot-hr { font-size: 8.5px; font-weight: 700; color: #0f172a; margin-top: 2px; }
+    .tot-off { font-size: 8.5px; font-weight: 700; color: #b91c1c; white-space: nowrap; }
+    .tot-hr { font-size: 8.5px; font-weight: 700; color: #0f172a; margin-top: 2px; white-space: nowrap; }
     .mgr-row th, .mgr-row td { background: #f8fafc !important; }
-    .cell-mgr-off { font-size: 7.5px; font-weight: 600; color: #991b1b; line-height: 1.25; }
-    .cell-mgr-cnt { font-size: 9.5px; font-weight: 800; color: #1e293b; }
+    .cell-mgr-off {
+      font-size: 7px;
+      font-weight: 600;
+      color: #991b1b;
+      line-height: 1.15;
+      padding: 2px 1px !important;
+    }
+    .mgr-n {
+      display: block;
+      font-size: 10px;
+      font-weight: 800;
+      color: #b91c1c;
+    }
+    .mgr-names {
+      display: block;
+      font-size: 6.5px;
+      line-height: 1.15;
+      max-height: 26px;
+      overflow: hidden;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .cell-mgr-cnt { font-size: 9.5px; font-weight: 800; color: #1e293b; white-space: nowrap; }
     .muted { color: #94a3b8; }
     .section-title {
       font-size: 12px;
@@ -328,6 +396,7 @@ export function exportScheduleToPdf(params: {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 8px;
+      width: 2400px;
     }
     .emp-card {
       border: 1px solid #cbd5e1;
@@ -373,11 +442,12 @@ export function exportScheduleToPdf(params: {
 </head>
 <body>
   <div class="no-print">
-    <button class="btn-download" type="button" id="btn-download-screen">Baixar esta tela</button>
-    <button class="btn-print" type="button" onclick="window.print()">Salvar como PDF / Imprimir</button>
-    <span class="hint">“Baixar esta tela” salva o arquivo HTML idêntico. Em PDF, escolha “Salvar como PDF” na impressão.</span>
+    <button class="btn-download" type="button" id="btn-download-html">Baixar HTML</button>
+    <button class="btn-print" type="button" onclick="window.print()">Imprimir / Salvar PDF</button>
+    <span class="hint">O PDF já foi baixado automaticamente. Use a impressão se quiser outra cópia.</span>
   </div>
 
+  <div class="export-root" id="export-root">
   <div class="header">
     <div>
       <h1 class="title">Matriz de Escala &amp; Folgas — ${monthName} ${year}</h1>
@@ -423,27 +493,29 @@ export function exportScheduleToPdf(params: {
   <div class="cards-grid">
     ${employeeCardsHtml}
   </div>
+  </div>
 
   <script>
     (function () {
       var fileName = ${JSON.stringify(
         `escala-folgas-${mode}-${MONTH_NAMES[monthIndex].toLowerCase()}-${year}.html`
       )};
-      function downloadScreen() {
-        var blob = new Blob([document.documentElement.outerHTML], {
-          type: 'text/html;charset=utf-8',
+      var btn = document.getElementById('btn-download-html');
+      if (btn) {
+        btn.addEventListener('click', function () {
+          var blob = new Blob([document.documentElement.outerHTML], {
+            type: 'text/html;charset=utf-8',
+          });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
         });
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
       }
-      var btn = document.getElementById('btn-download-screen');
-      if (btn) btn.addEventListener('click', downloadScreen);
     })();
   </script>
 </body>
@@ -451,18 +523,99 @@ export function exportScheduleToPdf(params: {
 
   const fileBase = `escala-folgas-${mode}-${MONTH_NAMES[monthIndex].toLowerCase()}-${year}`;
 
-  // Baixa imediatamente a tela exata (mesmo HTML da prévia)
-  downloadTextFile(html, `${fileBase}.html`, 'text/html;charset=utf-8');
+  try {
+    await renderHtmlToPdfDownload(html, `${fileBase}.pdf`);
+  } catch (err) {
+    console.error('Falha ao gerar PDF:', err);
+    // Fallback: HTML da mesma tela
+    downloadTextFile(html, `${fileBase}.html`, 'text/html;charset=utf-8');
+  }
 
   const win = window.open('', '_blank', 'width=1400,height=900');
   if (win) {
     win.document.open();
     win.document.write(html);
     win.document.close();
-  } else {
-    // Popup bloqueado: o HTML já foi baixado
-    console.warn('Popup bloqueado; arquivo HTML da escala já foi baixado.');
   }
+}
+
+async function renderHtmlToPdfDownload(html: string, filename: string) {
+  const RENDER_WIDTH = 2400;
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;left:-14000px;top:0;width:${RENDER_WIDTH}px;background:#fff;z-index:-1;`;
+  document.body.appendChild(host);
+
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('scrolling', 'no');
+  iframe.style.cssText = `width:${RENDER_WIDTH}px;height:2000px;border:0;`;
+  host.appendChild(iframe);
+
+  const doc = iframe.contentDocument;
+  if (!doc) {
+    host.remove();
+    throw new Error('iframe indisponível');
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  await new Promise<void>((resolve) => {
+    const done = () => resolve();
+    iframe.onload = () => setTimeout(done, 150);
+    setTimeout(done, 600);
+  });
+
+  const root =
+    (doc.getElementById('export-root') as HTMLElement | null) ?? doc.body;
+  const toolbar = doc.querySelector('.no-print') as HTMLElement | null;
+  if (toolbar) toolbar.style.display = 'none';
+
+  const fullHeight = Math.max(root.scrollHeight, root.offsetHeight, 1000);
+  iframe.style.height = `${fullHeight + 48}px`;
+  await new Promise((r) => setTimeout(r, 100));
+
+  const canvas = await html2canvas(root, {
+    scale: 1.5,
+    useCORS: true,
+    logging: false,
+    backgroundColor: '#ffffff',
+    width: RENDER_WIDTH,
+    windowWidth: RENDER_WIDTH,
+    windowHeight: fullHeight + 48,
+    scrollX: 0,
+    scrollY: 0,
+  });
+
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a3',
+  });
+
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 5;
+  const usableWidth = pageWidth - margin * 2;
+  const usableHeight = pageHeight - margin * 2;
+  const imgWidth = usableWidth;
+  const imgHeight = (canvas.height * imgWidth) / canvas.width;
+  const imgData = canvas.toDataURL('image/jpeg', 0.95);
+
+  let heightLeft = imgHeight;
+  let position = margin;
+  pdf.addImage(imgData, 'JPEG', margin, position, imgWidth, imgHeight);
+  heightLeft -= usableHeight;
+
+  while (heightLeft > 2) {
+    position = margin - (imgHeight - heightLeft);
+    pdf.addPage();
+    pdf.addImage(imgData, 'JPEG', margin, position, imgWidth, imgHeight);
+    heightLeft -= usableHeight;
+  }
+
+  pdf.save(filename);
+  host.remove();
 }
 
 export function exportScheduleToCsv(params: {
