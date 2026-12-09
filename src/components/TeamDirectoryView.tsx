@@ -12,7 +12,11 @@ import {
   calculateEmployeeMonthlyCost,
   convert6x1To5x2Shift,
 } from '../engine/scheduleEngine';
-import { WEEKDAY_NAMES, formatCurrencyBRL } from '../utils/time';
+import {
+  WEEKDAY_NAMES,
+  formatCurrencyBRL,
+  formatMinutesToDuration,
+} from '../utils/time';
 
 interface TeamDirectoryViewProps {
   employees: Employee[];
@@ -196,7 +200,9 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                             {emp.restMode === 'fixa' ? 'Fixa: ' : 'Rotativa (Sem.1: '}
                             {WEEKDAY_NAMES[emp.current6x1.restDayOfWeek].slice(0, 3)}
                             {emp.restMode === 'fixa' ? '' : ')'} ·{' '}
-                            {emp.current6x1.weeklyHours}h
+                            {formatMinutesToDuration(
+                              Math.round(emp.current6x1.weeklyHours * 60)
+                            )}
                           </div>
                         </div>
                       )}

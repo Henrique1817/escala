@@ -8,7 +8,11 @@ import {
   StoreConfig,
 } from '../types/schedule';
 import { convert6x1To5x2Shift, calculateEmployeeMonthlyCost } from '../engine/scheduleEngine';
-import { WEEKDAY_NAMES, formatCurrencyBRL } from '../utils/time';
+import {
+  WEEKDAY_NAMES,
+  formatCurrencyBRL,
+  formatMinutesToDuration,
+} from '../utils/time';
 
 interface EmployeeModalProps {
   employee: Employee | null;
@@ -88,8 +92,14 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       store.saturdayCloseTime ??
       '16:00'
   );
-  const [weeklyHours6x1, setWeeklyHours6x1] = useState(
-    employee?.current6x1.weeklyHours ?? 44
+  const initialWeeklyMin = Math.round(
+    (employee?.current6x1.weeklyHours ?? 44) * 60
+  );
+  const [weeklyHoursPart, setWeeklyHoursPart] = useState(
+    Math.floor(initialWeeklyMin / 60)
+  );
+  const [weeklyMinutesPart, setWeeklyMinutesPart] = useState(
+    initialWeeklyMin % 60
   );
   const [restDay6x1, setRestDay6x1] = useState(
     employee?.current6x1.restDayOfWeek ?? 0
@@ -134,7 +144,10 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       lunchStart: lunchStart6x1,
       lunchEnd: lunchEnd6x1,
       end: end6x1,
-      weeklyHours: Number(weeklyHours6x1) || 44,
+      weeklyHours:
+        (Math.max(0, Number(weeklyHoursPart) || 0) * 60 +
+          Math.min(59, Math.max(0, Number(weeklyMinutesPart) || 0))) /
+        60,
       restDayOfWeek: Number(restDay6x1),
       saturday: hasSaturdayHours
         ? {
@@ -582,16 +595,49 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Carga semanal 6x1 (h)
+                        Carga semanal 6x1
                       </label>
-                      <input
-                        type="number"
-                        min={20}
-                        max={48}
-                        value={weeklyHours6x1}
-                        onChange={(e) => setWeeklyHours6x1(Number(e.target.value))}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
-                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={60}
+                          value={weeklyHoursPart}
+                          onChange={(e) =>
+                            setWeeklyHoursPart(Number(e.target.value))
+                          }
+                          className="w-full min-w-0 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                          aria-label="Horas semanais"
+                        />
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          h
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={59}
+                          value={weeklyMinutesPart}
+                          onChange={(e) =>
+                            setWeeklyMinutesPart(
+                              Math.min(59, Math.max(0, Number(e.target.value) || 0))
+                            )
+                          }
+                          className="w-full min-w-0 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                          aria-label="Minutos semanais"
+                        />
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          min
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-slate-400 font-mono">
+                        {formatMinutesToDuration(
+                          Math.max(0, Number(weeklyHoursPart) || 0) * 60 +
+                            Math.min(
+                              59,
+                              Math.max(0, Number(weeklyMinutesPart) || 0)
+                            )
+                        )}
+                      </p>
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
