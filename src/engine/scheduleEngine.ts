@@ -326,17 +326,23 @@ export function analyzeDay(params: {
     if (override?.customShift) {
       shift = override.customShift;
     } else if (mode === '6x1') {
-      shift = {
-        start: emp.current6x1.start,
-        lunchStart: emp.current6x1.lunchStart,
-        lunchEnd: emp.current6x1.lunchEnd,
-        end: emp.current6x1.end,
-      };
+      const satShift = emp.current6x1.saturday;
+      if (dayOfWeek === 6 && satShift) {
+        shift = { ...satShift };
+      } else {
+        shift = {
+          start: emp.current6x1.start,
+          lunchStart: emp.current6x1.lunchStart,
+          lunchEnd: emp.current6x1.lunchEnd,
+          end: emp.current6x1.end,
+        };
+      }
     } else {
       shift = convert6x1To5x2Shift(emp, store);
     }
 
-    // Em sábados e feriados (09:00-20:00), ajusta turnos não-customizados ao horário da loja
+    // Em sábados e feriados, ajusta turnos não-customizados ao horário da loja.
+    // Se o sábado 6x1 já tem horário próprio, só limita entrada/saída à abertura/fechamento.
     if (!override?.customShift && isSatOrHoliday) {
       const sM = Math.max(openMin, parseTimeToMinutes(shift.start));
       const eM = Math.min(closeMin, parseTimeToMinutes(shift.end));

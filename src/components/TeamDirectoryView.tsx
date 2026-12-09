@@ -187,6 +187,11 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                           <div className="font-mono font-semibold text-slate-700">
                             {emp.current6x1.start}–{emp.current6x1.end}
                           </div>
+                          {emp.current6x1.saturday && (
+                            <div className="font-mono text-[11px] text-amber-700">
+                              Sáb {emp.current6x1.saturday.start}–{emp.current6x1.saturday.end}
+                            </div>
+                          )}
                           <div className="text-[11px] text-slate-400">
                             {emp.restMode === 'fixa' ? 'Fixa: ' : 'Rotativa (Sem.1: '}
                             {WEEKDAY_NAMES[emp.current6x1.restDayOfWeek].slice(0, 3)}

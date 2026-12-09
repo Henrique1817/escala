@@ -37,6 +37,8 @@ export interface Schedule6x1Config extends ShiftWindow {
   weeklyHours: number; // ex: 44
   /** 0 = Dom, 1 = Seg, ..., 6 = Sáb */
   restDayOfWeek: number;
+  /** Horário específico de sábado na 6x1 (se omitido, usa o horário dos demais dias) */
+  saturday?: ShiftWindow;
 }
 
 export interface Employee {
