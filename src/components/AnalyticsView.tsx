@@ -247,7 +247,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   // Exportar Matriz em PDF
   const handleExportPdf = () => {
-    void exportScheduleToPdf({
+    exportScheduleToPdf({
       year,
       monthIndex,
       mode,
@@ -278,7 +278,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg transition-colors"
         >
           <Download className="w-4 h-4" />
-          Baixar PDF da matriz
+          Exportar Matriz em PDF
         </button>
       </div>
 

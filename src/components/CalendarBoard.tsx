@@ -28,10 +28,7 @@ import {
 } from '../utils/time';
 import { CoverageChart } from './CoverageChart';
 import { CustomSelect } from './CustomSelect';
-import {
-  exportScheduleToCsv,
-  exportScheduleToPdf,
-} from '../utils/exportSchedule';
+import { exportScheduleToPdf } from '../utils/exportSchedule';
 import { QuickPjCoverRequest } from './QuickPjCoverModal';
 
 interface CalendarBoardProps {
@@ -147,8 +144,8 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                void exportScheduleToPdf({
+              onClick={() =>
+                exportScheduleToPdf({
                   year,
                   monthIndex,
                   mode,
@@ -157,35 +154,14 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                   cargos,
                   setores,
                   dayAnalyses,
-                });
-              }}
-              disabled={employees.length === 0}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40 transition-colors"
-              title="Baixar PDF e HTML da matriz"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Baixar PDF</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                exportScheduleToCsv({
-                  year,
-                  monthIndex,
-                  mode,
-                  employees,
-                  cargos,
-                  setores,
-                  dayAnalyses,
                 })
               }
               disabled={employees.length === 0}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg disabled:opacity-40 transition-colors"
-              title="Baixar planilha CSV (Excel)"
+              title="Gerar Matriz Grande em PDF"
             >
-              <Download className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="hidden sm:inline">Baixar Excel</span>
+              <Download className="w-3.5 h-3.5 text-blue-600" />
+              <span className="hidden sm:inline">Exportar PDF</span>
             </button>
 
             {!focusedEmployee && (
