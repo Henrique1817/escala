@@ -19,6 +19,7 @@ import {
 import {
   analyzeDay,
   calculateScenarioSummaries,
+  defaultPjCanCoverCargoIds,
   getRequiredDailyMin,
   normalizeRestDays5x2,
   optimizeSchedule,
@@ -89,13 +90,23 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
   // Nunca realoca cargo/setor automaticamente — profissão é do usuário.
 
   // Domingo fixo + 2ª folga Mon–Sáb; loja fechada domingo
-  employees = employees.map((e) => ({
-    ...e,
-    restDays5x2: normalizeRestDays5x2(e.restDays5x2),
-    restMode: e.restMode ?? 'rotativa',
-    // Limpa turno 5x2 “otimizado” antigo que espremia horários
-    optimizedShift5x2: undefined,
-  }));
+  // PJ sem lista de cobertura → cobre cargos essenciais (multi-função)
+  employees = employees.map((e) => {
+    const next: typeof e = {
+      ...e,
+      restDays5x2: normalizeRestDays5x2(e.restDays5x2),
+      restMode: e.restMode ?? 'rotativa',
+      // Limpa turno 5x2 “otimizado” antigo que espremia horários
+      optimizedShift5x2: undefined,
+    };
+    if (
+      e.contractType === 'PJ' &&
+      (e.pjCanCoverCargoIds === undefined || e.pjCanCoverCargoIds === null)
+    ) {
+      next.pjCanCoverCargoIds = defaultPjCanCoverCargoIds(e, cargos);
+    }
+    return next;
+  });
 
   const store = {
     ...snapshot.store,
@@ -733,24 +744,46 @@ export default function App() {
           employees={employees}
           cargos={cargos}
           setores={setores}
-          onAssignExistingPj={(empId, day, shift) => {
+          onAssignExistingPj={(empId, day, shift, coversCargoId) => {
             pushHistory();
+            const emp = employees.find((e) => e.id === empId);
+            const cover =
+              coversCargoId && emp && emp.cargoId !== coversCargoId
+                ? coversCargoId
+                : undefined;
             setOverrides((prev) => ({
               ...prev,
               [empId]: {
                 ...(prev[empId] || {}),
-                [day]: { isOff: false, customShift: shift },
+                [day]: {
+                  isOff: false,
+                  customShift: shift,
+                  coversCargoId: cover,
+                },
               },
             }));
             setQuickPjCoverReq(null);
           }}
-          onCreateAndAssignPj={(newEmp, day, shift) => {
+          onCreateAndAssignPj={(newEmp, day, shift, coversCargoId) => {
             pushHistory();
-            setEmployees((prev) => [...prev, newEmp]);
+            const withMulti: Employee = {
+              ...newEmp,
+              pjCanCoverCargoIds:
+                newEmp.pjCanCoverCargoIds ??
+                defaultPjCanCoverCargoIds(newEmp, cargos),
+            };
+            setEmployees((prev) => [...prev, withMulti]);
             setOverrides((prev) => ({
               ...prev,
-              [newEmp.id]: {
-                [day]: { isOff: false, customShift: shift },
+              [withMulti.id]: {
+                [day]: {
+                  isOff: false,
+                  customShift: shift,
+                  coversCargoId:
+                    coversCargoId && withMulti.cargoId !== coversCargoId
+                      ? coversCargoId
+                      : undefined,
+                },
               },
             }));
             setQuickPjCoverReq(null);

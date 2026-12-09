@@ -148,8 +148,41 @@ function buildPjCoverShift(
   };
 }
 
+/** PJ pode cobrir o cargo principal ou qualquer um em pjCanCoverCargoIds. */
+export function pjCanCoverCargo(emp: Employee, cargoId: string): boolean {
+  if (emp.contractType !== 'PJ') return false;
+  if (emp.cargoId === cargoId) return true;
+  return (emp.pjCanCoverCargoIds ?? []).includes(cargoId);
+}
+
 function countsForCargo(s: DayEmployeeSchedule, cargoId: string): boolean {
-  return s.cargo.id === cargoId || s.coversCargoId === cargoId;
+  if (s.cargo.id === cargoId || s.coversCargoId === cargoId) return true;
+  // PJ presente no turno também conta para funções extras que pode cobrir
+  if (
+    s.employee.contractType === 'PJ' &&
+    !s.isOff &&
+    s.shift &&
+    pjCanCoverCargo(s.employee, cargoId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Cargos essenciais (mínimo diário / obrigatório enquanto aberto). */
+export function getEssentialCargoIds(cargos: Cargo[]): string[] {
+  return cargos
+    .filter((c) => c.requiredWhileOpen || getRequiredDailyMin(c) > 0)
+    .map((c) => c.id);
+}
+
+/** Default: PJ cobre todos os cargos essenciais além do próprio. */
+export function defaultPjCanCoverCargoIds(
+  emp: Pick<Employee, 'cargoId' | 'contractType'>,
+  cargos: Cargo[]
+): string[] {
+  if (emp.contractType !== 'PJ') return [];
+  return getEssentialCargoIds(cargos).filter((id) => id !== emp.cargoId);
 }
 
 /**
@@ -218,12 +251,19 @@ function autoCoverGapsWithFreePjs(params: {
   };
 
   const pickCover = (cargoId: string): number => {
-    // Só PJ flexível livre do MESMO cargo — não troca profissão para encaixar
-    return next.findIndex(
+    // Preferência: mesmo cargo; senão PJ flexível que pode cobrir essa função
+    const same = next.findIndex(
       (s) =>
         !used.has(s.employee.id) &&
         isFreeFlexiblePj(s) &&
         s.cargo.id === cargoId
+    );
+    if (same >= 0) return same;
+    return next.findIndex(
+      (s) =>
+        !used.has(s.employee.id) &&
+        isFreeFlexiblePj(s) &&
+        pjCanCoverCargo(s.employee, cargoId)
     );
   };
 
@@ -662,6 +702,13 @@ export function analyzeDay(params: {
         if (s.coversCargoId) {
           byCargoAtM[s.coversCargoId] =
             (byCargoAtM[s.coversCargoId] || 0) + 1;
+        }
+        // PJ pode contar em várias funções no mesmo turno
+        if (s.employee.contractType === 'PJ') {
+          for (const extra of s.employee.pjCanCoverCargoIds ?? []) {
+            if (extra === s.cargo.id || extra === s.coversCargoId) continue;
+            byCargoAtM[extra] = (byCargoAtM[extra] || 0) + 1;
+          }
         }
       }
     }

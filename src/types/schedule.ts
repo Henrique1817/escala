@@ -76,6 +76,12 @@ export interface Employee {
   pjAvailability?: string;
   /** Para PJ: valor por hora (se aplicável) */
   pjHourlyRate?: number;
+  /**
+   * Para PJ: cargos extras que esta pessoa também cobre enquanto está
+   * trabalhando (além do cargo principal). Ex.: farmacêutico PJ cobrindo
+   * atendente/balconista no mesmo turno.
+   */
+  pjCanCoverCargoIds?: string[];
   /** Se verdadeiro, é uma vaga simulada de contratação no cenário 5x2 */
   isSimulatedHire?: boolean;
   /** Se verdadeiro (padrão CLT), pode receber horas extras na simulação */

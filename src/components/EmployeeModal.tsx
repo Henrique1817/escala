@@ -7,7 +7,12 @@ import {
   Setor,
   StoreConfig,
 } from '../types/schedule';
-import { convert6x1To5x2Shift, calculateEmployeeMonthlyCost } from '../engine/scheduleEngine';
+import {
+  calculateEmployeeMonthlyCost,
+  convert6x1To5x2Shift,
+  defaultPjCanCoverCargoIds,
+  getEssentialCargoIds,
+} from '../engine/scheduleEngine';
 import {
   WEEKDAY_NAMES,
   formatCurrencyBRL,
@@ -126,6 +131,18 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     employee?.pjAvailability ?? 'Sob demanda / Horário flexível'
   );
   const [pjHourlyRate, setPjHourlyRate] = useState(employee?.pjHourlyRate ?? 45);
+  const [pjCanCoverCargoIds, setPjCanCoverCargoIds] = useState<string[]>(() => {
+    if (employee?.contractType === 'PJ') {
+      if (employee.pjCanCoverCargoIds !== undefined) {
+        return employee.pjCanCoverCargoIds;
+      }
+      return defaultPjCanCoverCargoIds(
+        { cargoId: initialCargo?.id ?? '', contractType: 'PJ' },
+        cargos
+      );
+    }
+    return [];
+  });
 
   const handleCargoChange = (newCargoId: string) => {
     setCargoId(newCargoId);
@@ -170,6 +187,10 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     pjNoFixedSchedule: contractType === 'PJ' ? pjNoFixedSchedule : false,
     pjAvailability: contractType === 'PJ' ? pjAvailability : undefined,
     pjHourlyRate: contractType === 'PJ' ? Number(pjHourlyRate) || 0 : undefined,
+    pjCanCoverCargoIds:
+      contractType === 'PJ'
+        ? pjCanCoverCargoIds.filter((id) => id !== cargoId)
+        : undefined,
   };
 
   const preview5x2 = convert6x1To5x2Shift(draftEmployee, store);
@@ -413,6 +434,55 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   />
                 </div>
               )}
+
+              <div>
+                <p className="text-xs font-bold text-purple-900 mb-1">
+                  Também pode cobrir (multi-função)
+                </p>
+                <p className="text-[11px] text-purple-700 mb-2">
+                  Enquanto estiver no turno, conta para essas funções sem
+                  mudar o cargo principal.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {cargos
+                    .filter((c) => c.id !== cargoId)
+                    .map((c) => {
+                      const checked = pjCanCoverCargoIds.includes(c.id);
+                      const essential = getEssentialCargoIds(cargos).includes(
+                        c.id
+                      );
+                      return (
+                        <label
+                          key={c.id}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                            checked
+                              ? 'bg-purple-100 border-purple-300 text-purple-900'
+                              : 'bg-white border-purple-200 text-slate-600'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="rounded border-purple-300 text-purple-600 focus:ring-purple-500"
+                            checked={checked}
+                            onChange={(e) => {
+                              setPjCanCoverCargoIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, c.id]
+                                  : prev.filter((id) => id !== c.id)
+                              );
+                            }}
+                          />
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: c.color }}
+                          />
+                          {c.name}
+                          {essential ? ' *' : ''}
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
             </div>
           )}
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, UserPlus } from 'lucide-react';
 import { Cargo, Employee, Setor, ShiftWindow } from '../types/schedule';
+import { defaultPjCanCoverCargoIds } from '../engine/scheduleEngine';
 import { formatMinutesToTime } from '../utils/time';
 
 export interface QuickPjCoverRequest {
@@ -16,8 +17,18 @@ interface QuickPjCoverModalProps {
   employees: Employee[];
   cargos: Cargo[];
   setores: Setor[];
-  onAssignExistingPj: (empId: string, day: number, shift: ShiftWindow) => void;
-  onCreateAndAssignPj: (emp: Employee, day: number, shift: ShiftWindow) => void;
+  onAssignExistingPj: (
+    empId: string,
+    day: number,
+    shift: ShiftWindow,
+    coversCargoId?: string
+  ) => void;
+  onCreateAndAssignPj: (
+    emp: Employee,
+    day: number,
+    shift: ShiftWindow,
+    coversCargoId?: string
+  ) => void;
   onClose: () => void;
 }
 
@@ -31,7 +42,13 @@ export const QuickPjCoverModal: React.FC<QuickPjCoverModalProps> = ({
   onClose,
 }) => {
   const pjEmployees = employees.filter((e) => e.contractType === 'PJ');
-  const matchingPj = pjEmployees.find((e) => e.cargoId === request.cargoId);
+  const matchingPj =
+    pjEmployees.find((e) => e.cargoId === request.cargoId) ??
+    pjEmployees.find(
+      (e) =>
+        request.cargoId &&
+        (e.pjCanCoverCargoIds ?? []).includes(request.cargoId)
+    );
 
   const defaultCargoId = request.cargoId ?? cargos[0]?.id ?? '';
   const [cargoId, setCargoId] = useState(defaultCargoId);
@@ -69,8 +86,10 @@ export const QuickPjCoverModal: React.FC<QuickPjCoverModalProps> = ({
       end,
     };
 
+    const coverTarget = request.cargoId || cargoId;
+
     if (mode === 'existing' && selectedPjId) {
-      onAssignExistingPj(selectedPjId, request.day, shift);
+      onAssignExistingPj(selectedPjId, request.day, shift, coverTarget);
       return;
     }
 
@@ -98,9 +117,13 @@ export const QuickPjCoverModal: React.FC<QuickPjCoverModalProps> = ({
       pjNoFixedSchedule: true,
       pjAvailability: 'Alocado para cobertura de lacuna',
       pjHourlyRate: Number(hourlyRate) || 35,
+      pjCanCoverCargoIds: defaultPjCanCoverCargoIds(
+        { cargoId, contractType: 'PJ' },
+        cargos
+      ),
       allowOvertime: false,
     };
-    onCreateAndAssignPj(newEmp, request.day, shift);
+    onCreateAndAssignPj(newEmp, request.day, shift, coverTarget);
   };
 
   return (
@@ -166,9 +189,14 @@ export const QuickPjCoverModal: React.FC<QuickPjCoverModalProps> = ({
                 {pjEmployees.map((pj) => {
                   const cName =
                     cargos.find((c) => c.id === pj.cargoId)?.name ?? '';
+                  const extras = (pj.pjCanCoverCargoIds ?? [])
+                    .map((id) => cargos.find((c) => c.id === id)?.name)
+                    .filter(Boolean);
+                  const extraLabel =
+                    extras.length > 0 ? ` · cobre: ${extras.join(', ')}` : '';
                   return (
                     <option key={pj.id} value={pj.id}>
-                      {pj.name} ({cName})
+                      {pj.name} ({cName}{extraLabel})
                     </option>
                   );
                 })}

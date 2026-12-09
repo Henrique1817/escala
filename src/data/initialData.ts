@@ -227,6 +227,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     pjNoFixedSchedule: true,
     pjAvailability: 'Flexível · Prioridade Abertura/Manhã',
     pjHourlyRate: 45,
+    pjCanCoverCargoIds: ['cargo-balconista', 'cargo-atendente'],
     allowOvertime: false,
   },
   {
@@ -251,6 +252,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     pjNoFixedSchedule: true,
     pjAvailability: 'Flexível · Prioridade Tarde/Fechamento',
     pjHourlyRate: 45,
+    pjCanCoverCargoIds: ['cargo-balconista', 'cargo-atendente'],
     allowOvertime: false,
   },
 ];
