@@ -19,6 +19,7 @@ export const INITIAL_STORE: StoreConfig = {
   overtimeSundayMultiplier: 2.0,
   maxOvertimeHoursPerDay: 2,
   holidays: [25],
+  closedWeekdays: [0], // Domingo fechado
   // 07h to 22h (16 slots)
   demandCurve: [1.2, 2.5, 4.2, 5.6, 5.9, 5.5, 4.3, 3.8, 4.1, 4.9, 5.8, 6.6, 6.8, 5.9, 4.7, 3.2],
 };
@@ -36,8 +37,18 @@ export const INITIAL_CARGOS: Cargo[] = [
     setorId: 'setor-atendimento',
     name: 'Balconista',
     color: '#EAB308',
-    requiredWhileOpen: false,
+    requiredWhileOpen: true,
     minPerHour: 1,
+    requiredDailyMin: 1,
+  },
+  {
+    id: 'cargo-atendente',
+    setorId: 'setor-atendimento',
+    name: 'Atendente',
+    color: '#F59E0B',
+    requiredWhileOpen: true,
+    minPerHour: 1,
+    requiredDailyMin: 1,
   },
   {
     id: 'cargo-auxiliar',
@@ -51,7 +62,7 @@ export const INITIAL_CARGOS: Cargo[] = [
     id: 'cargo-caixa',
     setorId: 'setor-frente',
     name: 'Caixa',
-    color: '#F59E0B',
+    color: '#FB923C',
     requiredWhileOpen: true,
     minPerHour: 1,
   },
@@ -62,6 +73,7 @@ export const INITIAL_CARGOS: Cargo[] = [
     color: '#34D399',
     requiredWhileOpen: true,
     minPerHour: 1,
+    requiredDailyMin: 1,
     alertLunchWithoutCover: true,
   },
 ];
@@ -104,7 +116,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       weeklyHours: 44,
       restDayOfWeek: 1,
     },
-    restDays5x2: [1, 4],
+    restDays5x2: [0, 4],
     restMode: 'rotativa',
     shiftCode: '2',
     pjNoFixedSchedule: false,
@@ -113,7 +125,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     id: 'emp-3',
     name: 'Letícia',
     setorId: 'setor-atendimento',
-    cargoId: 'cargo-balconista',
+    cargoId: 'cargo-atendente',
     contractType: 'CLT',
     salary: 2250,
     cltChargesPct: 0,
@@ -125,7 +137,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       weeklyHours: 44,
       restDayOfWeek: 3,
     },
-    restDays5x2: [3, 5],
+    restDays5x2: [0, 3],
     restMode: 'rotativa',
     shiftCode: '3',
     pjNoFixedSchedule: false,
@@ -146,7 +158,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       weeklyHours: 44,
       restDayOfWeek: 2,
     },
-    restDays5x2: [2, 6],
+    restDays5x2: [0, 5],
     restMode: 'rotativa',
     shiftCode: '2',
     pjNoFixedSchedule: false,
@@ -154,8 +166,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-5',
     name: 'Vania Cecília',
-    setorId: 'setor-frente',
-    cargoId: 'cargo-caixa',
+    setorId: 'setor-atendimento',
+    cargoId: 'cargo-atendente',
     contractType: 'CLT',
     salary: 2150,
     cltChargesPct: 0,
@@ -167,7 +179,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       weeklyHours: 44,
       restDayOfWeek: 0,
     },
-    restDays5x2: [0, 3],
+    restDays5x2: [0, 1],
     restMode: 'rotativa',
     shiftCode: '1',
     pjNoFixedSchedule: false,
@@ -188,7 +200,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       weeklyHours: 44,
       restDayOfWeek: 4,
     },
-    restDays5x2: [4, 6],
+    restDays5x2: [0, 6],
     restMode: 'rotativa',
     shiftCode: '2',
     pjNoFixedSchedule: false,
@@ -233,7 +245,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       weeklyHours: 44,
       restDayOfWeek: 4,
     },
-    restDays5x2: [3, 5],
+    restDays5x2: [0, 5],
     restMode: 'rotativa',
     shiftCode: 'PJ',
     pjNoFixedSchedule: true,
@@ -248,7 +260,14 @@ export const INITIAL_EMPLOYEES: Employee[] = [
  */
 export const INITIAL_OVERRIDES: DayOverridesMap = (() => {
   const map: DayOverridesMap = { 'emp-7': {}, 'emp-8': {} };
+  // Dezembro/2026 começa numa terça; domingo = dayOfWeek 0 — não aloca PJ
   for (let d = 1; d <= 31; d++) {
+    const dow = new Date(2026, 11, d).getDay();
+    if (dow === 0) {
+      map['emp-7'][d] = { isOff: true };
+      map['emp-8'][d] = { isOff: true };
+      continue;
+    }
     map['emp-7'][d] = {
       isOff: false,
       customShift: {

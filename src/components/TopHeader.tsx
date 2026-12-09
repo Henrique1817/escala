@@ -196,7 +196,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <button
               onClick={onOptimizeSchedule}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
-              title="Distribuir folgas, turnos e PJs automaticamente para atender os mínimos"
+              title="Distribuir folgas para nunca faltar balconista, atendente e farmacêutico no dia"
             >
               <Wand2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Otimizar Escala</span>

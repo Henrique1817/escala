@@ -19,6 +19,8 @@ import {
 import {
   analyzeDay,
   calculateScenarioSummaries,
+  getRequiredDailyMin,
+  normalizeRestDays5x2,
   optimizeSchedule,
 } from './engine/scheduleEngine';
 import { getDaysInMonth } from './utils/time';
@@ -51,13 +53,91 @@ interface AppSnapshot {
   overrides: DayOverridesMap;
 }
 
+function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
+  let cargos = [...snapshot.cargos];
+  let employees = [...snapshot.employees];
+
+  if (!cargos.some((c) => /atendente/i.test(c.name))) {
+    cargos.push({
+      id: 'cargo-atendente',
+      setorId:
+        cargos.find((c) => /balconista/i.test(c.name))?.setorId ??
+        snapshot.setores.find((s) => /atendimento/i.test(s.name))?.id ??
+        snapshot.setores[0]?.id ??
+        'setor-atendimento',
+      name: 'Atendente',
+      color: '#F59E0B',
+      requiredWhileOpen: true,
+      minPerHour: 1,
+      requiredDailyMin: 1,
+    });
+  }
+
+  cargos = cargos.map((c) => {
+    const essential =
+      getRequiredDailyMin(c) > 0 ||
+      /(balconista|atendente|farmac)/i.test(c.name);
+    if (!essential) return c;
+    return {
+      ...c,
+      requiredWhileOpen: true,
+      minPerHour: Math.max(1, c.minPerHour || 0),
+      requiredDailyMin: Math.max(1, c.requiredDailyMin ?? 1),
+    };
+  });
+
+  const atendenteCargo = cargos.find((c) => /atendente/i.test(c.name));
+  if (
+    atendenteCargo &&
+    !employees.some((e) => e.cargoId === atendenteCargo.id)
+  ) {
+    // Garante pelo menos 1 atendente realocando um balconista/caixa excedente
+    const donor =
+      employees.find(
+        (e) =>
+          /balconista/i.test(
+            cargos.find((c) => c.id === e.cargoId)?.name ?? ''
+          )
+      ) ??
+      employees.find(
+        (e) =>
+          /caixa/i.test(cargos.find((c) => c.id === e.cargoId)?.name ?? '')
+      );
+    if (donor) {
+      employees = employees.map((e) =>
+        e.id === donor.id
+          ? {
+              ...e,
+              cargoId: atendenteCargo.id,
+              setorId: atendenteCargo.setorId,
+            }
+          : e
+      );
+    }
+  }
+
+  // Domingo fixo + 2ª folga Mon–Sáb; loja fechada domingo
+  employees = employees.map((e) => ({
+    ...e,
+    restDays5x2: normalizeRestDays5x2(e.restDays5x2),
+    restMode: e.restMode ?? 'rotativa',
+  }));
+
+  const store = {
+    ...snapshot.store,
+    closedWeekdays: snapshot.store.closedWeekdays ?? [0],
+  };
+
+  return { ...snapshot, store, cargos, employees };
+}
+
 function loadInitialSnapshot(): AppSnapshot {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed.store && parsed.setores && parsed.cargos && parsed.employees) {
-        return parsed;
+        return migrateEssentialDailyCargos(parsed);
       }
     }
   } catch {
@@ -350,10 +430,11 @@ export default function App() {
     setEmployees(result.employees);
     setOverrides(result.overrides);
     setOptimizationBanner(
-      `Escala otimizada automaticamente: folgas 5x2 e turnos redistribuídos${result.pjAllocationsCount > 0
-        ? `, ${result.pjAllocationsCount} turno(s) PJ alocado(s) nas lacunas`
-        : ''
-      } · Alertas críticos no mês: ${result.alertsBefore} → ${result.alertsAfter}.`
+      `Escala 5x2: domingo fixo + 2ª folga rotativa (seg–sáb), cobrindo balconista/atendente/farmacêutico${
+        result.pjAllocationsCount > 0
+          ? ` · ${result.pjAllocationsCount} turno(s) PJ`
+          : ''
+      } · Alertas: ${result.alertsBefore} → ${result.alertsAfter}.`
     );
   };
 

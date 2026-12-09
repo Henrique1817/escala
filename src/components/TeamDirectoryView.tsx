@@ -220,10 +220,13 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                             {converted5x2.start}–{converted5x2.end}
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            {emp.restMode === 'fixa' ? 'Fixas: ' : 'Rotativas (Sem.1: '}
-                            {WEEKDAY_NAMES[emp.restDays5x2[0]].slice(0, 3)} &{' '}
-                            {WEEKDAY_NAMES[emp.restDays5x2[1]].slice(0, 3)}
-                            {emp.restMode === 'fixa' ? '' : ')'}
+                            Dom +{' '}
+                            {WEEKDAY_NAMES[
+                              emp.restDays5x2.find((d) => d !== 0) ??
+                                emp.restDays5x2[1] ??
+                                2
+                            ].slice(0, 3)}
+                            {emp.restMode === 'fixa' ? ' (fixa)' : ' (rot.)'}
                           </div>
                         </div>
                       )}

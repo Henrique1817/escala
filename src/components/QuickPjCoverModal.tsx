@@ -92,7 +92,7 @@ export const QuickPjCoverModal: React.FC<QuickPjCoverModalProps> = ({
         weeklyHours: 40,
         restDayOfWeek: 0,
       },
-      restDays5x2: [0, 6],
+      restDays5x2: [0, 3],
       restMode: 'rotativa',
       shiftCode: 'PJ',
       pjNoFixedSchedule: true,

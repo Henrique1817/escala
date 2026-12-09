@@ -22,6 +22,11 @@ export interface Cargo {
   requiredWhileOpen: boolean;
   /** Mínimo de pessoas deste cargo simultaneamente na loja */
   minPerHour: number;
+  /**
+   * Mínimo de pessoas deste cargo presentes no dia (pelo menos 1 turno).
+   * Ex.: balconista, atendente e farmacêutico = 1.
+   */
+  requiredDailyMin?: number;
   /** Se true, alerta quando o único profissional sai para almoço */
   alertLunchWithoutCover?: boolean;
 }
@@ -54,9 +59,12 @@ export interface Employee {
   cltChargesPct: number;
   /** Horário atual na escala 6x1 (usado para CLT e referência) */
   current6x1: Schedule6x1Config;
-  /** Dias de folga na semana para 5x2 (ex: [0, 6] ou [0, 3]) - CLT */
+  /**
+   * Folgas 5x2: [domingoFixo=0, segundaFolga].
+   * Domingo é sempre folga (loja fechada). A segunda folga (1–6) rotaciona se restMode='rotativa'.
+   */
   restDays5x2: [number, number];
-  /** Modo de folga: 'rotativa' (padrão, avança a cada semana) ou 'fixa' */
+  /** Segunda folga: 'rotativa' (avança Mon–Sáb a cada semana) ou 'fixa' */
   restMode?: 'rotativa' | 'fixa';
   /** Turno otimizado automaticamente para 5x2 (preserva o 6x1 original intacto) */
   optimizedShift5x2?: ShiftWindow;
@@ -87,6 +95,8 @@ export interface StoreConfig {
   overtimeSundayMultiplier?: number; // ex: 2.0 (100%)
   maxOvertimeHoursPerDay?: number; // ex: 2
   holidays: number[]; // Dias do mês que são feriados (ex: [25])
+  /** Dias da semana em que a loja não abre (0=Dom … 6=Sáb). Padrão: [0] */
+  closedWeekdays?: number[];
   /** Curva de demanda/vendas por hora (07h até 22h -> 16 valores) */
   demandCurve: number[];
 }

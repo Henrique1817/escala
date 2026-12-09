@@ -49,6 +49,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
       targetWeeklyHours5x2: Number(targetWeeklyHours5x2) || 42,
       overtimeHourlyMultiplier: Number(overtimeMult) || 1.5,
       holidays,
+      closedWeekdays: store.closedWeekdays ?? [0],
     });
   };
 
@@ -68,6 +69,9 @@ export const StoreModal: React.FC<StoreModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+            Domingo: loja fechada. Todos têm 2 folgas/semana (domingo fixo + 1 dia rotativo).
+          </p>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Nome da Unidade / Loja
@@ -83,7 +87,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Abertura (Seg–Sex / Dom)
+                Abertura (Seg–Sex)
               </label>
               <input
                 type="time"
@@ -94,7 +98,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Fechamento (Seg–Sex / Dom)
+                Fechamento (Seg–Sex)
               </label>
               <input
                 type="time"

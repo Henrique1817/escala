@@ -342,6 +342,9 @@ export const SetorCargoModal: React.FC<SetorCargoModalProps> = ({
                             </div>
                             <div className="text-[10px] text-slate-400">
                               Setor: {setorName} · Mín/h: {c.minPerHour}
+                              {(c.requiredDailyMin ?? 0) > 0
+                                ? ` · ≥${c.requiredDailyMin}/dia`
+                                : ''}
                             </div>
                           </div>
                         </div>

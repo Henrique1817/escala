@@ -105,12 +105,17 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     employee?.current6x1.restDayOfWeek ?? 0
   );
 
-  // 5x2 rest days
+  // 5x2: domingo fixo + 2ª folga (Mon–Sáb)
   const [restMode, setRestMode] = useState<'rotativa' | 'fixa'>(
     employee?.restMode ?? 'rotativa'
   );
-  const [rest5x2A, setRest5x2A] = useState(employee?.restDays5x2[0] ?? 0);
-  const [rest5x2B, setRest5x2B] = useState(employee?.restDays5x2[1] ?? 6);
+  const initialRotating =
+    employee?.restDays5x2.find((d) => d !== 0) ??
+    employee?.restDays5x2[1] ??
+    2;
+  const [rest5x2Rotating, setRest5x2Rotating] = useState(
+    initialRotating === 0 ? 2 : initialRotating
+  );
   const [shiftCode, setShiftCode] = useState(employee?.shiftCode ?? '1');
 
   // PJ fields
@@ -158,7 +163,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
           }
         : undefined,
     },
-    restDays5x2: [Number(rest5x2A), Number(rest5x2B)],
+    restDays5x2: [0, Number(rest5x2Rotating) || 2],
     restMode,
     optimizedShift5x2: undefined,
     shiftCode: shiftCode || '1',
@@ -659,42 +664,38 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        {restMode === 'rotativa'
-                          ? '2 Folgas iniciais 5x2 (Sem. 1)'
-                          : '2 Folgas fixas na 5x2'}
+                        Folgas 5x2 (2 por semana)
                       </label>
-                      <div className="flex items-center gap-1">
+                      <div className="space-y-1.5">
+                        <div className="px-2.5 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-700 font-medium">
+                          1ª: Domingo (fixo · loja fechada)
+                        </div>
                         <select
-                          value={rest5x2A}
-                          onChange={(e) => setRest5x2A(Number(e.target.value))}
+                          value={rest5x2Rotating}
+                          onChange={(e) =>
+                            setRest5x2Rotating(Number(e.target.value))
+                          }
                           className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
                         >
-                          {WEEKDAY_NAMES.map((d, i) => (
-                            <option key={i} value={i}>
-                              {d.slice(0, 3)}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={rest5x2B}
-                          onChange={(e) => setRest5x2B(Number(e.target.value))}
-                          className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
-                        >
-                          {WEEKDAY_NAMES.map((d, i) => (
-                            <option key={i} value={i}>
-                              {d.slice(0, 3)}
-                            </option>
-                          ))}
+                          {WEEKDAY_NAMES.map((d, i) =>
+                            i === 0 ? null : (
+                              <option key={i} value={i}>
+                                2ª: {d}
+                                {restMode === 'rotativa' ? ' (início Sem. 1)' : ''}
+                              </option>
+                            )
+                          )}
                         </select>
                       </div>
                     </div>
                   </div>
 
-                  {restMode === 'rotativa' && (
-                    <p className="text-[11px] text-slate-500">
-                      Na escala rotativa, os dias de folga avançam +1 dia da semana automaticamente a cada semana do mês.
-                    </p>
-                  )}
+                  <p className="text-[11px] text-slate-500">
+                    Todos têm exatamente 2 folgas/semana: domingo fixo
+                    {restMode === 'rotativa'
+                      ? ' e a 2ª folga avança +1 dia (seg–sáb) a cada semana.'
+                      : ' e a 2ª folga fixa no dia escolhido.'}
+                  </p>
                 </div>
               </div>
 

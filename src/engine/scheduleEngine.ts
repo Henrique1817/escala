@@ -29,6 +29,188 @@ export function getWorkedMinutes(shift: ShiftWindow | null): number {
   return Math.max(0, end - start - lunch);
 }
 
+const ESSENTIAL_DAILY_NAME_RE =
+  /(balconista|atendente|farmac)/i;
+
+/** Segunda–sábado (a 2ª folga rotaciona só nesses dias; domingo é sempre folga). */
+export const MON_SAT_DAYS = [1, 2, 3, 4, 5, 6] as const;
+
+/** Cargos que precisam ter pelo menos N pessoas no dia (padrão: balconista, atendente, farmacêutico). */
+export function getRequiredDailyMin(cargo: Cargo): number {
+  if (typeof cargo.requiredDailyMin === 'number') {
+    return Math.max(0, cargo.requiredDailyMin);
+  }
+  return ESSENTIAL_DAILY_NAME_RE.test(cargo.name) ? 1 : 0;
+}
+
+export function isStoreClosedOnWeekday(
+  dayOfWeek: number,
+  store: StoreConfig
+): boolean {
+  const closed = store.closedWeekdays ?? [0];
+  return closed.includes(dayOfWeek);
+}
+
+/** Normaliza para [0=domingo, segundaFolga∈1..6]. */
+export function normalizeRestDays5x2(
+  rest: [number, number]
+): [number, number] {
+  const rotatingRaw = rest.find((d) => d !== 0) ?? rest[1] ?? 2;
+  const rotating =
+    rotatingRaw === 0
+      ? 2
+      : MON_SAT_DAYS.includes(rotatingRaw as (typeof MON_SAT_DAYS)[number])
+        ? rotatingRaw
+        : 2;
+  return [0, rotating];
+}
+
+/** Segunda folga da semana (Mon–Sáb), com rotação semanal se restMode !== 'fixa'. */
+export function getRotatingSecondRestDay(
+  emp: Employee,
+  weekIndex: number
+): number {
+  const [, seed] = normalizeRestDays5x2(emp.restDays5x2);
+  const startIdx = Math.max(0, MON_SAT_DAYS.indexOf(seed as (typeof MON_SAT_DAYS)[number]));
+  if (emp.restMode === 'fixa') {
+    return MON_SAT_DAYS[startIdx];
+  }
+  return MON_SAT_DAYS[(startIdx + weekIndex) % MON_SAT_DAYS.length];
+}
+
+export function isEmployeePresentOnDay(s: DayEmployeeSchedule): boolean {
+  return !s.isOff && (!s.isPjFlexible || s.shift !== null);
+}
+
+function resolveBaseShift(
+  emp: Employee,
+  mode: ScheduleMode,
+  store: StoreConfig,
+  dayOfWeek: number,
+  isSatOrHoliday: boolean,
+  openMin: number,
+  closeMin: number,
+  customShift?: ShiftWindow
+): ShiftWindow {
+  let shift: ShiftWindow;
+  if (customShift) {
+    shift = { ...customShift };
+  } else if (mode === '6x1') {
+    const satShift = emp.current6x1.saturday;
+    if (dayOfWeek === 6 && satShift) {
+      shift = { ...satShift };
+    } else {
+      shift = {
+        start: emp.current6x1.start,
+        lunchStart: emp.current6x1.lunchStart,
+        lunchEnd: emp.current6x1.lunchEnd,
+        end: emp.current6x1.end,
+      };
+    }
+  } else {
+    shift = convert6x1To5x2Shift(emp, store);
+  }
+
+  if (!customShift && isSatOrHoliday) {
+    const sM = Math.max(openMin, parseTimeToMinutes(shift.start));
+    const eM = Math.min(closeMin, parseTimeToMinutes(shift.end));
+    if (eM > sM) {
+      shift = {
+        ...shift,
+        start: formatMinutesToTime(sM),
+        end: formatMinutesToTime(eM),
+      };
+    }
+  }
+  return shift;
+}
+
+/**
+ * Se um cargo obrigatório do dia ficaria sem ninguém, chama de volta quem
+ * estaria de folga só pela regra (rotativa/fixa). Folga manual (override.isOff=true) é respeitada.
+ */
+function enforceDailyRequiredCoverage(params: {
+  schedules: DayEmployeeSchedule[];
+  cargos: Cargo[];
+  overrides: DayOverridesMap;
+  day: number;
+  dayOfWeek: number;
+  mode: ScheduleMode;
+  store: StoreConfig;
+  isSatOrHoliday: boolean;
+  openMin: number;
+  closeMin: number;
+}): DayEmployeeSchedule[] {
+  const {
+    schedules,
+    cargos,
+    overrides,
+    day,
+    dayOfWeek,
+    mode,
+    store,
+    isSatOrHoliday,
+    openMin,
+    closeMin,
+  } = params;
+
+  const next = [...schedules];
+
+  for (const cargo of cargos) {
+    const min = getRequiredDailyMin(cargo);
+    if (min <= 0) continue;
+
+    const presentCount = () =>
+      next.filter((s) => s.cargo.id === cargo.id && isEmployeePresentOnDay(s))
+        .length;
+
+    if (presentCount() >= min) continue;
+
+    const candidates = next
+      .map((s, idx) => ({ s, idx }))
+      .filter(({ s }) => {
+        if (s.cargo.id !== cargo.id) return false;
+        if (isEmployeePresentOnDay(s)) return false;
+        if (s.isPjFlexible) return false;
+        const ov = overrides[s.employee.id]?.[day];
+        // Folga explícita do usuário: não forçar volta
+        if (ov?.isOff === true) return false;
+        return true;
+      })
+      // Prefere quem tem mais folgas no padrão / código de turno mais cedo
+      .sort((a, b) =>
+        (a.s.employee.shiftCode || '').localeCompare(b.s.employee.shiftCode || '')
+      );
+
+    for (const { s, idx } of candidates) {
+      if (presentCount() >= min) break;
+      const ov = overrides[s.employee.id]?.[day];
+      const shift = resolveBaseShift(
+        s.employee,
+        mode,
+        store,
+        dayOfWeek,
+        isSatOrHoliday,
+        openMin,
+        closeMin,
+        ov?.customShift
+      );
+      const shiftLabel =
+        dayOfWeek === 6 ? `S${s.employee.shiftCode}` : s.employee.shiftCode || '1';
+      next[idx] = {
+        ...s,
+        isOff: false,
+        isOvertime: false,
+        shift,
+        workedMinutes: getWorkedMinutes(shift),
+        shiftLabel,
+      };
+    }
+  }
+
+  return next;
+}
+
 /**
  * Converte o horário atual 6x1 (ex: 7h20/dia = 44h/sem) para 5x2 (ex: 8h24/dia = 42h/sem ou 8h/dia = 40h/sem)
  */
@@ -189,13 +371,18 @@ export function analyzeDay(params: {
 
   const dayOfWeek = getDayOfWeek(year, monthIndex, day);
   const isHoliday = store.holidays.includes(day);
+  const storeClosed = isStoreClosedOnWeekday(dayOfWeek, store);
   const isSatOrHoliday = dayOfWeek === 6 || isHoliday;
-  const effectiveOpenTime = isSatOrHoliday
-    ? store.saturdayOpenTime ?? '09:00'
-    : store.openTime;
-  const effectiveCloseTime = isSatOrHoliday
-    ? store.saturdayCloseTime ?? '20:00'
-    : store.closeTime;
+  const effectiveOpenTime = storeClosed
+    ? '00:00'
+    : isSatOrHoliday
+      ? store.saturdayOpenTime ?? '09:00'
+      : store.openTime;
+  const effectiveCloseTime = storeClosed
+    ? '00:00'
+    : isSatOrHoliday
+      ? store.saturdayCloseTime ?? '20:00'
+      : store.closeTime;
   const openMin = parseTimeToMinutes(effectiveOpenTime);
   const closeMin = parseTimeToMinutes(effectiveCloseTime);
 
@@ -223,7 +410,44 @@ export function analyzeDay(params: {
     color: '#94A3B8',
   };
 
-  const schedules: DayEmployeeSchedule[] = effectiveEmployees.map((emp) => {
+  // Loja fechada (ex.: domingo): todos de folga, sem alertas de cobertura
+  if (storeClosed) {
+    const schedules: DayEmployeeSchedule[] = effectiveEmployees.map((emp) => {
+      const cargo = cargoMap.get(emp.cargoId) ?? fallbackCargo;
+      const setor = setorMap.get(emp.setorId) ?? fallbackSetor;
+      return {
+        employee: emp,
+        cargo,
+        setor,
+        isOff: true,
+        isPjFlexible: emp.contractType === 'PJ' && emp.pjNoFixedSchedule,
+        isOvertime: false,
+        shift: null,
+        workedMinutes: 0,
+        shiftLabel: 'F',
+      };
+    });
+    return {
+      day,
+      dayOfWeek,
+      isHoliday,
+      effectiveOpenTime,
+      effectiveCloseTime,
+      schedules,
+      hourlyCoverage: Array.from({ length: 16 }, (_, i) => ({
+        hour: 7 + i,
+        total: 0,
+        byCargo: {},
+      })),
+      criticalGaps: [],
+      belowMinIntervals: [],
+      lunchAloneAlerts: [],
+      alertCount: 0,
+      peakPeople: 0,
+    };
+  }
+
+  let schedules: DayEmployeeSchedule[] = effectiveEmployees.map((emp) => {
     const cargo = cargoMap.get(emp.cargoId) ?? fallbackCargo;
     const setor = setorMap.get(emp.setorId) ?? fallbackSetor;
     const override = overrides[emp.id]?.[day];
@@ -276,19 +500,23 @@ export function analyzeDay(params: {
     if (override?.isOff !== undefined) {
       isOff = override.isOff;
     } else if (mode === '6x1') {
+      // Domingo já tratado como loja fechada. Folga 6x1 rotaciona em Mon–Sáb.
+      let rest6 = emp.current6x1.restDayOfWeek;
+      if (rest6 === 0) rest6 = 1;
       const effectiveRest6x1 = isRotating
-        ? (emp.current6x1.restDayOfWeek + weekIndex) % 7
-        : emp.current6x1.restDayOfWeek;
+        ? MON_SAT_DAYS[
+            (Math.max(0, MON_SAT_DAYS.indexOf(rest6 as (typeof MON_SAT_DAYS)[number])) +
+              weekIndex) %
+              MON_SAT_DAYS.length
+          ]
+        : rest6 === 0
+          ? 1
+          : rest6;
       isOff = dayOfWeek === effectiveRest6x1;
     } else {
-      const d1 = isRotating
-        ? (emp.restDays5x2[0] + weekIndex) % 7
-        : emp.restDays5x2[0];
-      let d2 = isRotating
-        ? (emp.restDays5x2[1] + weekIndex) % 7
-        : emp.restDays5x2[1];
-      if (d2 === d1) d2 = (d1 + 3) % 7;
-      isOff = dayOfWeek === d1 || dayOfWeek === d2;
+      // 5x2: domingo fixo (loja fechada) + exatamente 1 folga rotativa Mon–Sáb
+      const rotating = getRotatingSecondRestDay(emp, weekIndex);
+      isOff = dayOfWeek === rotating;
     }
 
     // No cenário hora_extra ou contratacao_hora_extra, se for dia crítico, reduz folgas ou estende turno
@@ -322,38 +550,16 @@ export function analyzeDay(params: {
       };
     }
 
-    let shift: ShiftWindow;
-    if (override?.customShift) {
-      shift = override.customShift;
-    } else if (mode === '6x1') {
-      const satShift = emp.current6x1.saturday;
-      if (dayOfWeek === 6 && satShift) {
-        shift = { ...satShift };
-      } else {
-        shift = {
-          start: emp.current6x1.start,
-          lunchStart: emp.current6x1.lunchStart,
-          lunchEnd: emp.current6x1.lunchEnd,
-          end: emp.current6x1.end,
-        };
-      }
-    } else {
-      shift = convert6x1To5x2Shift(emp, store);
-    }
-
-    // Em sábados e feriados, ajusta turnos não-customizados ao horário da loja.
-    // Se o sábado 6x1 já tem horário próprio, só limita entrada/saída à abertura/fechamento.
-    if (!override?.customShift && isSatOrHoliday) {
-      const sM = Math.max(openMin, parseTimeToMinutes(shift.start));
-      const eM = Math.min(closeMin, parseTimeToMinutes(shift.end));
-      if (eM > sM) {
-        shift = {
-          ...shift,
-          start: formatMinutesToTime(sM),
-          end: formatMinutesToTime(eM),
-        };
-      }
-    }
+    let shift = resolveBaseShift(
+      emp,
+      mode,
+      store,
+      dayOfWeek,
+      isSatOrHoliday,
+      openMin,
+      closeMin,
+      override?.customShift
+    );
 
     // Se hora extra estendida no cenário
     const maxExtraMin = (store.maxOvertimeHoursPerDay ?? 2) * 60;
@@ -394,6 +600,21 @@ export function analyzeDay(params: {
     };
   });
 
+  // Garante balconista / atendente / farmacêutico (requiredDailyMin) no dia,
+  // ajustando folgas automáticas; folga manual continua valendo.
+  schedules = enforceDailyRequiredCoverage({
+    schedules,
+    cargos,
+    overrides,
+    day,
+    dayOfWeek,
+    mode,
+    store,
+    isSatOrHoliday,
+    openMin,
+    closeMin,
+  });
+
   // Análise minuto a minuto (passo de 10 min) durante horário efetivo da loja
   const step = 10;
 
@@ -402,7 +623,9 @@ export function analyzeDay(params: {
   const belowMinMinutes: number[] = [];
 
   cargos.forEach((c) => {
-    if (c.requiredWhileOpen) criticalGapsMap[c.id] = [];
+    if (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) {
+      criticalGapsMap[c.id] = [];
+    }
     if (c.alertLunchWithoutCover) lunchAloneMap[c.id] = [];
   });
 
@@ -447,8 +670,27 @@ export function analyzeDay(params: {
     }
   }
 
+  // Se ainda faltou o mínimo diário (ex.: só 1 pessoa no cargo e folga manual), marca o dia inteiro
+  for (const c of cargos) {
+    const min = getRequiredDailyMin(c);
+    if (min <= 0) continue;
+    const present = schedules.filter(
+      (s) => s.cargo.id === c.id && isEmployeePresentOnDay(s)
+    ).length;
+    if (present < min) {
+      if (!criticalGapsMap[c.id]) criticalGapsMap[c.id] = [];
+      for (let m = openMin; m < closeMin; m += step) {
+        criticalGapsMap[c.id].push(m);
+      }
+    }
+  }
+
   const criticalGaps = cargos
-    .filter((c) => c.requiredWhileOpen && criticalGapsMap[c.id]?.length > 0)
+    .filter(
+      (c) =>
+        (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) &&
+        criticalGapsMap[c.id]?.length > 0
+    )
     .map((c) => ({
       cargoName: c.name,
       intervals: mergeMinuteGaps(criticalGapsMap[c.id], step),
@@ -619,9 +861,9 @@ export interface OptimizationResult {
 
 /**
  * Otimizador inteligente:
- * 1) Distribui as 2 folgas semanais (5x2) dos CLTs para evitar buracos no mesmo cargo/dia.
- * 2) Alterna turnos de abertura e fechamento + desencontra horários de almoço no mesmo cargo.
- * 3) Aloca PJs flexíveis automaticamente nos dias/horários com lacunas de mínimo ou cargo obrigatório.
+ * 1) Distribui folgas 6x1/5x2 para nunca zerar balconista, atendente e farmacêutico no dia.
+ * 2) Aloca PJs flexíveis automaticamente nas lacunas restantes.
+ * Folgas manuais (override) continuam podendo ser aplicadas depois pelo usuário.
  */
 export function optimizeSchedule(params: {
   year: number;
@@ -672,38 +914,87 @@ export function optimizeSchedule(params: {
 
   const globalOffCount = [0, 0, 0, 0, 0, 0, 0];
   const cargoOffCount: Record<string, number[]> = {};
+  const cargoRest6x1Count: Record<string, number[]> = {};
 
-  const optimizedEmployees = employees.map((emp) => {
-    if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) {
-      return emp;
-    }
+  // Processa por cargo para espalhar folgas entre colegas do mesmo papel
+  const byCargo = new Map<string, Employee[]>();
+  for (const emp of employees) {
+    if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) continue;
+    const list = byCargo.get(emp.cargoId) ?? [];
+    list.push(emp);
+    byCargo.set(emp.cargoId, list);
+  }
 
-    const cId = emp.cargoId;
+  const optimizedById = new Map<string, Employee>();
+
+  for (const [cId, group] of byCargo) {
     if (!cargoOffCount[cId]) cargoOffCount[cId] = [0, 0, 0, 0, 0, 0, 0];
+    if (!cargoRest6x1Count[cId]) cargoRest6x1Count[cId] = [0, 0, 0, 0, 0, 0, 0];
+    const cargo = cargos.find((c) => c.id === cId);
+    const dailyMin = cargo ? getRequiredDailyMin(cargo) : 0;
 
-    // Escolhe 2 dias iniciais de folga com menor sobrecarga no cargo e na loja
-    // Preserva exatamente o horário de entrada e almoço definidos pelo usuário!
-    const daysOrder = [0, 1, 2, 3, 4, 5, 6].sort((a, b) => {
-      const scoreA = cargoOffCount[cId][a] * 100 + globalOffCount[a];
-      const scoreB = cargoOffCount[cId][b] * 100 + globalOffCount[b];
-      return scoreA - scoreB;
+    group.forEach((emp) => {
+      // 6x1: folga extra só em Mon–Sáb (domingo já é fechamento da loja)
+      const rest6Order = [...MON_SAT_DAYS].sort((a, b) => {
+        const coverPenaltyA =
+          dailyMin > 0 &&
+          cargoRest6x1Count[cId][a] >= Math.max(0, group.length - dailyMin)
+            ? 1000
+            : 0;
+        const coverPenaltyB =
+          dailyMin > 0 &&
+          cargoRest6x1Count[cId][b] >= Math.max(0, group.length - dailyMin)
+            ? 1000
+            : 0;
+        const scoreA =
+          coverPenaltyA + cargoRest6x1Count[cId][a] * 100 + globalOffCount[a];
+        const scoreB =
+          coverPenaltyB + cargoRest6x1Count[cId][b] * 100 + globalOffCount[b];
+        return scoreA - scoreB;
+      });
+      const rest6 = rest6Order[0];
+
+      // 5x2: domingo fixo + 1 folga rotativa Mon–Sáb, espalhada no cargo
+      const rotatingOrder = [...MON_SAT_DAYS].sort((a, b) => {
+        const coverPenaltyA =
+          dailyMin > 0 &&
+          cargoOffCount[cId][a] >= Math.max(0, group.length - dailyMin)
+            ? 1000
+            : 0;
+        const coverPenaltyB =
+          dailyMin > 0 &&
+          cargoOffCount[cId][b] >= Math.max(0, group.length - dailyMin)
+            ? 1000
+            : 0;
+        const scoreA =
+          coverPenaltyA + cargoOffCount[cId][a] * 100 + globalOffCount[a];
+        const scoreB =
+          coverPenaltyB + cargoOffCount[cId][b] * 100 + globalOffCount[b];
+        return scoreA - scoreB;
+      });
+      const rotating = rotatingOrder[0];
+
+      cargoRest6x1Count[cId][rest6]++;
+      cargoOffCount[cId][rotating]++;
+      globalOffCount[rest6]++;
+      globalOffCount[rotating]++;
+
+      optimizedById.set(emp.id, {
+        ...emp,
+        current6x1: {
+          ...emp.current6x1,
+          restDayOfWeek: rest6,
+        },
+        restDays5x2: [0, rotating] as [number, number],
+        restMode: 'rotativa',
+        optimizedShift5x2: undefined,
+      });
     });
+  }
 
-    const d1 = daysOrder[0];
-    const d2 =
-      daysOrder.find((d) => d !== d1 && Math.abs(d - d1) >= 2) ?? daysOrder[1];
-
-    cargoOffCount[cId][d1]++;
-    cargoOffCount[cId][d2]++;
-    globalOffCount[d1]++;
-    globalOffCount[d2]++;
-
-    return {
-      ...emp,
-      restDays5x2: [d1, d2] as [number, number],
-      optimizedShift5x2: undefined,
-    };
-  });
+  const optimizedEmployees = employees.map(
+    (emp) => optimizedById.get(emp.id) ?? emp
+  );
 
   // Passo 2: Alocar nossos PJs flexíveis automaticamente nos horários necessários
   const newOverrides: DayOverridesMap = {};
@@ -721,6 +1012,17 @@ export function optimizeSchedule(params: {
 
       for (let d = 1; d <= daysInMonth; d++) {
         const dow = getDayOfWeek(year, monthIndex, d);
+        if (isStoreClosedOnWeekday(dow, store)) {
+          newOverrides[cargoPjs[0].id] = {
+            ...(newOverrides[cargoPjs[0].id] || {}),
+            [d]: { isOff: true },
+          };
+          newOverrides[cargoPjs[1].id] = {
+            ...(newOverrides[cargoPjs[1].id] || {}),
+            [d]: { isOff: true },
+          };
+          continue;
+        }
         const isHol = store.holidays.includes(d);
         const dOpen = dow === 6 || isHol ? satOpen : storeOpen;
         const dClose = dow === 6 || isHol ? satClose : storeClose;
@@ -757,6 +1059,7 @@ export function optimizeSchedule(params: {
     // 2B) Para cada dia do mês, aloca PJs disponíveis nas lacunas de cargo obrigatório ou mínimo de pessoas
     for (let d = 1; d <= daysInMonth; d++) {
       const dow = getDayOfWeek(year, monthIndex, d);
+      if (isStoreClosedOnWeekday(dow, store)) continue;
       const isHol = store.holidays.includes(d);
       const dOpen = dow === 6 || isHol ? satOpen : storeOpen;
       const dClose = dow === 6 || isHol ? satClose : storeClose;
