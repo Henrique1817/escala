@@ -1,3 +1,5 @@
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
 import {
   Cargo,
   DayAnalysis,
@@ -12,7 +14,26 @@ import {
   formatMinutesToColonDuration,
 } from './time';
 
-export function exportScheduleToPdf(params: {
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function scheduleFileBase(
+  mode: ScheduleMode,
+  monthIndex: number,
+  year: number
+) {
+  return `escala-folgas-${mode}-${MONTH_NAMES[monthIndex].toLowerCase()}-${year}`;
+}
+
+export async function exportScheduleToPdf(params: {
   year: number;
   monthIndex: number;
   mode: ScheduleMode;
@@ -340,9 +361,7 @@ export function exportScheduleToPdf(params: {
       gap: 8px;
       justify-content: flex-end;
     }
-    .btn-print {
-      background: #2563eb;
-      color: #fff;
+    .btn-print, .btn-dl {
       border: none;
       padding: 8px 14px;
       border-radius: 8px;
@@ -350,6 +369,9 @@ export function exportScheduleToPdf(params: {
       font-weight: 700;
       cursor: pointer;
     }
+    .btn-print { background: #2563eb; color: #fff; }
+    .btn-dl { background: #0f172a; color: #fff; }
+    .hint { font-size: 11px; color: #64748b; align-self: center; }
     @media print {
       .no-print { display: none !important; }
       body { padding: 0; }
@@ -358,7 +380,9 @@ export function exportScheduleToPdf(params: {
 </head>
 <body>
   <div class="no-print">
-    <button class="btn-print" onclick="window.print()">Salvar como PDF / Imprimir</button>
+    <button class="btn-dl" type="button" id="btn-download-html">Baixar HTML</button>
+    <button class="btn-print" type="button" onclick="window.print()">Imprimir / Salvar PDF</button>
+    <span class="hint">No diálogo de impressão, escolha “Salvar como PDF”.</span>
   </div>
 
   <div class="header">
@@ -408,12 +432,41 @@ export function exportScheduleToPdf(params: {
   </div>
 
   <script>
-    window.addEventListener('load', () => {
-      setTimeout(() => window.print(), 250);
-    });
+    (function () {
+      const fileName = ${JSON.stringify(`${scheduleFileBase(mode, monthIndex, year)}.html`)};
+      const btn = document.getElementById('btn-download-html');
+      if (btn) {
+        btn.addEventListener('click', function () {
+          const blob = new Blob([document.documentElement.outerHTML], {
+            type: 'text/html;charset=utf-8',
+          });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          a.click();
+          URL.revokeObjectURL(url);
+        });
+      }
+    })();
   </script>
 </body>
 </html>`;
+
+  const base = scheduleFileBase(mode, monthIndex, year);
+
+  // Sempre baixa o HTML (funciona mesmo com popup bloqueado)
+  downloadBlob(
+    new Blob([html], { type: 'text/html;charset=utf-8' }),
+    `${base}.html`
+  );
+
+  // Gera e baixa PDF real via captura da matriz
+  try {
+    await downloadSchedulePdfFromHtml(html, `${base}.pdf`);
+  } catch (err) {
+    console.error('Falha ao gerar PDF:', err);
+  }
 
   const win = window.open('', '_blank', 'width=1280,height=850');
   if (win) {
@@ -421,6 +474,78 @@ export function exportScheduleToPdf(params: {
     win.document.write(html);
     win.document.close();
   }
+}
+
+async function downloadSchedulePdfFromHtml(html: string, filename: string) {
+  const host = document.createElement('div');
+  host.style.cssText =
+    'position:fixed;left:-10000px;top:0;width:1600px;background:#fff;z-index:-1;';
+  document.body.appendChild(host);
+
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = 'width:1600px;height:1px;border:0;';
+  host.appendChild(iframe);
+
+  const doc = iframe.contentDocument;
+  if (!doc) {
+    host.remove();
+    throw new Error('iframe indisponível');
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  await new Promise<void>((resolve) => {
+    const done = () => resolve();
+    iframe.onload = () => setTimeout(done, 80);
+    setTimeout(done, 400);
+  });
+
+  const body = doc.body;
+  const toolbar = body.querySelector('.no-print') as HTMLElement | null;
+  if (toolbar) toolbar.style.display = 'none';
+
+  const canvas = await html2canvas(body, {
+    scale: 1.6,
+    useCORS: true,
+    logging: false,
+    backgroundColor: '#ffffff',
+    windowWidth: Math.max(1600, body.scrollWidth),
+    windowHeight: Math.max(body.scrollHeight, 900),
+  });
+
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a3',
+  });
+
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 6;
+  const usableWidth = pageWidth - margin * 2;
+  const usableHeight = pageHeight - margin * 2;
+
+  const imgWidth = usableWidth;
+  const imgHeight = (canvas.height * imgWidth) / canvas.width;
+  const imgData = canvas.toDataURL('image/jpeg', 0.92);
+
+  let heightLeft = imgHeight;
+  let position = margin;
+
+  pdf.addImage(imgData, 'JPEG', margin, position, imgWidth, imgHeight);
+  heightLeft -= usableHeight;
+
+  while (heightLeft > 2) {
+    position = margin - (imgHeight - heightLeft);
+    pdf.addPage();
+    pdf.addImage(imgData, 'JPEG', margin, position, imgWidth, imgHeight);
+    heightLeft -= usableHeight;
+  }
+
+  pdf.save(filename);
+  host.remove();
 }
 
 export function exportScheduleToCsv(params: {
