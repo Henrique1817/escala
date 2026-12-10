@@ -73,11 +73,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         scenario: 'menos_horario',
         overrides: {},
       });
+      if (da.dayOfWeek === 0) return; // domingo fechado — não conta horas
       a6.schedules.forEach((s) => {
-        if (!s.isOff) min6x1 += s.workedMinutes;
+        if (!s.isOff && s.shift) min6x1 += s.workedMinutes;
       });
       da.schedules.forEach((s) => {
-        if (!s.isOff) min5x2 += s.workedMinutes;
+        if (!s.isOff && s.shift) min5x2 += s.workedMinutes;
       });
     });
 
@@ -126,8 +127,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       );
       let workedMin = 0;
       dayAnalyses.forEach((da) => {
+        if (da.dayOfWeek === 0) return;
         da.schedules.forEach((s) => {
-          if (s.setor.id === setor.id && !s.isOff) {
+          if (s.setor.id === setor.id && !s.isOff && s.shift) {
             workedMin += s.workedMinutes;
           }
         });

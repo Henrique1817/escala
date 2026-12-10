@@ -8,7 +8,10 @@ import {
   StoreConfig,
 } from '../types/schedule';
 import { formatMinutesToColonDuration } from '../utils/time';
-import { getEffectiveEmployees } from '../engine/scheduleEngine';
+import {
+  getEffectiveEmployees,
+  workedMinutesForTotals,
+} from '../engine/scheduleEngine';
 
 interface MonthlyGridProps {
   dayAnalyses: DayAnalysis[];
@@ -132,9 +135,12 @@ export const MonthlyGrid: React.FC<MonthlyGridProps> = ({
                             const sched = da.schedules.find(
                               (s) => s.employee.id === emp.id
                             );
-                            if (sched && !sched.isOff) {
-                              totalWorkedMin += sched.workedMinutes;
-                            }
+                            totalWorkedMin += workedMinutesForTotals(
+                              da.dayOfWeek,
+                              da.day,
+                              store,
+                              sched
+                            );
                             const isSel = da.day === selectedDay;
 
                             return (

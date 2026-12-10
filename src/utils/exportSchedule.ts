@@ -13,6 +13,7 @@ import {
   WEEKDAY_NAMES,
   formatMinutesToColonDuration,
 } from './time';
+import { workedMinutesForTotals } from '../engine/scheduleEngine';
 
 function downloadTextFile(content: string, filename: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -107,7 +108,16 @@ export async function exportScheduleToPdf(params: {
           }
 
           if (sched.shift) {
-            totalMin += sched.workedMinutes;
+            totalMin += workedMinutesForTotals(
+              da.dayOfWeek,
+              da.day,
+              store,
+              sched
+            );
+            // Domingo / loja fechada: não exibe turno nem soma horas
+            if (da.dayOfWeek === 0) {
+              return `<td class="cell-off"><span class="badge-off">FOLGA</span></td>`;
+            }
             const isPj = emp.contractType === 'PJ';
             return `<td class="${isPj ? 'cell-pj-shift' : 'cell-work'}">
               <div class="t-shift">
@@ -622,6 +632,7 @@ export function exportScheduleToCsv(params: {
   year: number;
   monthIndex: number;
   mode: ScheduleMode;
+  store: StoreConfig;
   employees: Employee[];
   cargos: Cargo[];
   setores: Setor[];
@@ -631,6 +642,7 @@ export function exportScheduleToCsv(params: {
     year,
     monthIndex,
     mode,
+    store,
     employees,
     cargos,
     setores,
@@ -689,7 +701,13 @@ export function exportScheduleToCsv(params: {
         return 'PJ Flexível (sem turno)';
       }
       if (sched.shift) {
-        totalMin += sched.workedMinutes;
+        totalMin += workedMinutesForTotals(
+          da.dayOfWeek,
+          da.day,
+          store,
+          sched
+        );
+        if (da.dayOfWeek === 0) return 'FOLGA';
         const lunchText =
           sched.shift.lunchStart && sched.shift.lunchEnd
             ? ` (Almoço ${sched.shift.lunchStart}-${sched.shift.lunchEnd})`

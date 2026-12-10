@@ -145,8 +145,26 @@ export function isStoreClosedOnWeekday(
   dayOfWeek: number,
   store: StoreConfig
 ): boolean {
+  // Farmácia não abre domingo — sempre fechado, independente da config
+  if (dayOfWeek === 0) return true;
   const closed = store.closedWeekdays ?? [0];
   return closed.includes(dayOfWeek);
+}
+
+/**
+ * Minutos que entram no total mensal. Domingo / Natal / loja fechada
+ * nunca contam como horas trabalhadas.
+ */
+export function workedMinutesForTotals(
+  dayOfWeek: number,
+  day: number,
+  store: StoreConfig,
+  sched: { isOff: boolean; shift: unknown; workedMinutes: number } | undefined
+): number {
+  if (!sched || sched.isOff || !sched.shift) return 0;
+  if (isStoreClosedOnWeekday(dayOfWeek, store)) return 0;
+  if (isTeamWideHoliday(store, day)) return 0;
+  return Math.max(0, sched.workedMinutes || 0);
 }
 
 /** Só o Natal (dia 25) é folga coletiva. Outros feriados a loja trabalha. */

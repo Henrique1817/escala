@@ -89,7 +89,7 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
           (item) => item.employee.id === focusedEmployee.id
         );
         if (!s) return acc;
-        if (s.isOff) {
+        if (s.isOff || da.dayOfWeek === 0) {
           acc.offDays += 1;
         } else if (s.shift) {
           acc.workDays += 1;
