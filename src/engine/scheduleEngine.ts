@@ -11,6 +11,8 @@ import {
   Setor,
   ShiftWindow,
   StoreConfig,
+  isFiveByTwoMode,
+  isNineHourFiveByTwo,
 } from '../types/schedule';
 import {
   formatMinutesToTime,
@@ -37,15 +39,28 @@ const ESSENTIAL_DAILY_NAME_RE =
 /** Segunda–sábado (a 2ª folga rotaciona só nesses dias; domingo é sempre folga). */
 export const MON_SAT_DAYS = [1, 2, 3, 4, 5, 6] as const;
 
-/** Distância mínima (circular Seg–Sáb) entre 2ªs folgas no mesmo setor. */
+/** Segunda–sexta: pool da 2ª folga no modo 5x2_9h (sábado nunca é folga). */
+export const MON_FRI_DAYS = [1, 2, 3, 4, 5] as const;
+
+/** Distância mínima (circular) entre 2ªs folgas no mesmo setor. */
 export const SECOND_REST_SETOR_GAP = 2;
 
-/** Distância circular entre dois dias Mon–Sáb (1…6). Ex.: Seg↔Qua = 2. */
-export function circularMonSatDistance(a: number, b: number): number {
-  const ia = MON_SAT_DAYS.indexOf(a as (typeof MON_SAT_DAYS)[number]);
-  const ib = MON_SAT_DAYS.indexOf(b as (typeof MON_SAT_DAYS)[number]);
+export function getSecondRestDayPool(
+  mode?: ScheduleMode
+): readonly number[] {
+  return mode && isNineHourFiveByTwo(mode) ? MON_FRI_DAYS : MON_SAT_DAYS;
+}
+
+/** Distância circular entre dois dias no pool (ex.: Seg↔Qua = 2). */
+export function circularMonSatDistance(
+  a: number,
+  b: number,
+  pool: readonly number[] = MON_SAT_DAYS
+): number {
+  const ia = pool.indexOf(a);
+  const ib = pool.indexOf(b);
   if (ia < 0 || ib < 0) return 0;
-  const n = MON_SAT_DAYS.length;
+  const n = pool.length;
   const d = Math.abs(ia - ib);
   return Math.min(d, n - d);
 }
@@ -57,8 +72,10 @@ export function circularMonSatDistance(a: number, b: number): number {
  */
 export function enforceSetorSecondRestSpacing(
   employees: Employee[],
-  preferredById?: Map<string, number>
+  preferredById?: Map<string, number>,
+  mode: ScheduleMode = '5x2'
 ): Employee[] {
+  const pool = getSecondRestDayPool(mode);
   const bySetor = new Map<string, Employee[]>();
   for (const emp of employees) {
     if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) continue;
@@ -72,9 +89,11 @@ export function enforceSetorSecondRestSpacing(
   for (const [, group] of bySetor) {
     if (group.length <= 1) {
       const only = group[0];
-      const pref =
+      const pref = clampSecondRestDay(
         preferredById?.get(only.id) ??
-        normalizeRestDays5x2(only.restDays5x2)[1];
+          normalizeRestDays5x2(only.restDays5x2, mode)[1],
+        mode
+      );
       assigned.set(only.id, pref);
       continue;
     }
@@ -87,18 +106,14 @@ export function enforceSetorSecondRestSpacing(
     for (const emp of sorted) {
       const preferredRaw =
         preferredById?.get(emp.id) ??
-        normalizeRestDays5x2(emp.restDays5x2)[1];
-      const preferred = MON_SAT_DAYS.includes(
-        preferredRaw as (typeof MON_SAT_DAYS)[number]
-      )
-        ? preferredRaw
-        : 2;
+        normalizeRestDays5x2(emp.restDays5x2, mode)[1];
+      const preferred = pool.includes(preferredRaw) ? preferredRaw : pool[1] ?? 2;
 
       let best = preferred;
       let bestScore = -Infinity;
 
-      for (const day of MON_SAT_DAYS) {
-        const gaps = used.map((u) => circularMonSatDistance(day, u));
+      for (const day of pool) {
+        const gaps = used.map((u) => circularMonSatDistance(day, u, pool));
         const minGap = gaps.length ? Math.min(...gaps) : SECOND_REST_SETOR_GAP;
         const preferredBonus = day === preferred ? 3 : 0;
         // Prioriza gap ≥ 2; depois maximiza o menor gap; depois mantém preferência
@@ -197,31 +212,42 @@ export function getTeamHolidaysInSundayWeek(
   return inWeek.includes(CHRISTMAS_DAY) ? [CHRISTMAS_DAY] : [];
 }
 
-/** Normaliza para [0=domingo, segundaFolga∈1..6]. */
+export function clampSecondRestDay(
+  day: number,
+  mode: ScheduleMode = '5x2'
+): number {
+  const pool = getSecondRestDayPool(mode);
+  if (pool.includes(day)) return day;
+  // Sábado (6) no modo 9h → recua para sexta
+  if (isNineHourFiveByTwo(mode) && day === 6) return 5;
+  return pool[1] ?? 2;
+}
+
+/** Normaliza para [0=domingo, segundaFolga∈pool]. */
 export function normalizeRestDays5x2(
-  rest: [number, number]
+  rest: [number, number],
+  mode: ScheduleMode = '5x2'
 ): [number, number] {
+  const pool = getSecondRestDayPool(mode);
   const rotatingRaw = rest.find((d) => d !== 0) ?? rest[1] ?? 2;
   const rotating =
-    rotatingRaw === 0
-      ? 2
-      : MON_SAT_DAYS.includes(rotatingRaw as (typeof MON_SAT_DAYS)[number])
-        ? rotatingRaw
-        : 2;
+    rotatingRaw === 0 ? pool[1] ?? 2 : clampSecondRestDay(rotatingRaw, mode);
   return [0, rotating];
 }
 
-/** Segunda folga da semana (Mon–Sáb), com rotação semanal se restMode !== 'fixa'. */
+/** Segunda folga da semana, com rotação semanal se restMode !== 'fixa'. */
 export function getRotatingSecondRestDay(
   emp: Employee,
-  weekIndex: number
+  weekIndex: number,
+  mode: ScheduleMode = '5x2'
 ): number {
-  const [, seed] = normalizeRestDays5x2(emp.restDays5x2);
-  const startIdx = Math.max(0, MON_SAT_DAYS.indexOf(seed as (typeof MON_SAT_DAYS)[number]));
+  const pool = getSecondRestDayPool(mode);
+  const [, seed] = normalizeRestDays5x2(emp.restDays5x2, mode);
+  const startIdx = Math.max(0, pool.indexOf(seed));
   if (emp.restMode === 'fixa') {
-    return MON_SAT_DAYS[startIdx];
+    return pool[startIdx] ?? seed;
   }
-  return MON_SAT_DAYS[(startIdx + weekIndex) % MON_SAT_DAYS.length];
+  return pool[(startIdx + weekIndex) % pool.length] ?? seed;
 }
 
 export function isEmployeePresentOnDay(s: DayEmployeeSchedule): boolean {
@@ -857,8 +883,8 @@ export function analyzeDay(params: {
             : rest6;
         isOff = dayOfWeek === effectiveRest6x1;
       } else {
-        // 5x2: domingo fixo + exatamente 1 folga rotativa Mon–Sáb
-        const rotating = getRotatingSecondRestDay(emp, weekIndex);
+        // 5x2 / 5x2_9h: domingo fixo + 1 folga rotativa (Mon–Sáb ou Mon–Sex)
+        const rotating = getRotatingSecondRestDay(emp, weekIndex, mode);
         isOff = dayOfWeek === rotating;
       }
     }
@@ -874,7 +900,7 @@ export function analyzeDay(params: {
       store
     );
     if (
-      mode === '5x2' &&
+      isFiveByTwoMode(mode) &&
       canDoOvertime &&
       (scenario === 'hora_extra' || scenario === 'contratacao_hora_extra') &&
       isOff &&
@@ -915,7 +941,7 @@ export function analyzeDay(params: {
     // Se hora extra estendida no cenário
     const maxExtraMin = (store.maxOvertimeHoursPerDay ?? 2) * 60;
     if (
-      mode === '5x2' &&
+      isFiveByTwoMode(mode) &&
       canDoOvertime &&
       (scenario === 'hora_extra' || scenario === 'contratacao_hora_extra') &&
       !isOvertime &&
@@ -1320,8 +1346,9 @@ export function optimizeSchedule(params: {
       });
       const rest6 = rest6Order[0];
 
-      // 5x2: domingo fixo + 1 folga rotativa Mon–Sáb, espalhada no cargo
-      const rotatingOrder = [...MON_SAT_DAYS].sort((a, b) => {
+      // 5x2: domingo fixo + 1 folga rotativa (Mon–Sáb ou Mon–Sex no 9h)
+      const restPool = getSecondRestDayPool(mode);
+      const rotatingOrder = [...restPool].sort((a, b) => {
         const coverPenaltyA =
           dailyMin > 0 &&
           cargoOffCount[cId][a] >= Math.max(0, group.length - dailyMin)

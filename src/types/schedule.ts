@@ -1,7 +1,20 @@
 export type ContractType = 'CLT' | 'PJ';
-export type ScheduleMode = '6x1' | '5x2';
+/**
+ * - 6x1: escala atual ~44h
+ * - 5x2: 8h24/dia · 2ª folga Seg–Sáb · 42h/sem (5 dias)
+ * - 5x2_9h: 9h/dia · 2ª folga só Seg–Sex · sábado sempre trabalha 6h · 42h/sem (4×9h+6h)
+ */
+export type ScheduleMode = '6x1' | '5x2' | '5x2_9h';
 /** Turno operacional: manhã (abertura), intermediário (~10h–19h), tarde (fechamento) */
 export type WorkTurno = 'manha' | 'intermediario' | 'tarde';
+
+export function isFiveByTwoMode(mode: ScheduleMode): boolean {
+  return mode === '5x2' || mode === '5x2_9h';
+}
+
+export function isNineHourFiveByTwo(mode: ScheduleMode): boolean {
+  return mode === '5x2_9h';
+}
 export type ScenarioType =
   | 'contratacao'
   | 'hora_extra'

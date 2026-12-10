@@ -5,6 +5,8 @@ import {
   Employee,
   ScenarioType,
   ScheduleMode,
+  isFiveByTwoMode,
+  isNineHourFiveByTwo,
   Setor,
   ShiftWindow,
   StoreConfig,
@@ -309,6 +311,21 @@ export default function App() {
     }
   }, [selectedDay, scheduleStartDay, daysInMonth]);
 
+  // No modo 9h a 2ª folga não pode ser sábado — normaliza a equipe ao trocar
+  useEffect(() => {
+    if (!isNineHourFiveByTwo(mode)) return;
+    setEmployees((prev) => {
+      let changed = false;
+      const next = prev.map((e) => {
+        const normalized = normalizeRestDays5x2(e.restDays5x2, mode);
+        if (normalized[1] === e.restDays5x2[1]) return e;
+        changed = true;
+        return { ...e, restDays5x2: normalized };
+      });
+      return changed ? next : prev;
+    });
+  }, [mode]);
+
   // Persiste alocações automáticas de PJ livre → some a falta sem clicar em "Cobrir com PJ"
   useEffect(() => {
     const patches: {
@@ -500,9 +517,15 @@ export default function App() {
   const handleOptimizeSchedule = async () => {
     if (employees.length === 0 || optimizing) return;
     pushHistory();
-    setMode('5x2');
+    // Mantém 5x2 ou 5x2_9h; se estiver em 6x1, usa o clássico 8h24
+    const optimizeMode: ScheduleMode = isFiveByTwoMode(mode) ? mode : '5x2';
+    setMode(optimizeMode);
     setOptimizing(true);
-    setOptimizationBanner('IA calculando turnos de 42h e melhores folgas…');
+    setOptimizationBanner(
+      isNineHourFiveByTwo(optimizeMode)
+        ? 'IA calculando turnos de 9h (folga Seg–Sex) e 42h/sem…'
+        : 'IA calculando turnos de 8h24 e melhores folgas…'
+    );
 
     const lockIdentity = (next: Employee, base: Employee): Employee => ({
       ...next,
@@ -533,6 +556,7 @@ export default function App() {
         cargos,
         setores,
         employees,
+        mode: optimizeMode,
       });
 
       const response = await fetch('/api/optimize-schedule', {
@@ -558,12 +582,15 @@ export default function App() {
       const plan = data as AiSchedulePlan;
       // Só turnos/folgas — trava cargo/setor/nome por ID (nunca por índice)
       const baseById = new Map(employees.map((e) => [e.id, e]));
-      const withAiHours = applyAiSchedulePlan(employees, plan, store).map(
-        (emp) => {
-          const base = baseById.get(emp.id) ?? emp;
-          return lockIdentity(emp, base);
-        }
-      );
+      const withAiHours = applyAiSchedulePlan(
+        employees,
+        plan,
+        store,
+        optimizeMode
+      ).map((emp) => {
+        const base = baseById.get(emp.id) ?? emp;
+        return lockIdentity(emp, base);
+      });
       // Cintos de segurança: se algo tentar mudar cargo/setor, restaura
       for (const emp of withAiHours) {
         const base = baseById.get(emp.id);
@@ -584,7 +611,7 @@ export default function App() {
           setores,
           cargos,
           employees,
-          mode: '5x2',
+          mode: optimizeMode,
           scenario: activeScenario,
           overrides,
         }).alertCount;
@@ -596,7 +623,7 @@ export default function App() {
           setores,
           cargos,
           employees: withAiHours,
-          mode: '5x2',
+          mode: optimizeMode,
           scenario: activeScenario,
           overrides,
         }).alertCount;
@@ -604,8 +631,11 @@ export default function App() {
 
       setEmployees(withAiHours);
       // Overrides e cargos intactos
+      const modeHint = isNineHourFiveByTwo(optimizeMode)
+        ? '9h/dia · folga Seg–Sex · sáb 6h'
+        : '8h24/dia · folga Seg–Sáb';
       setOptimizationBanner(
-        `IA: 42h/sem + folgas (cargos/equipe intactos). ${plan.rationale} · Alertas: ${alertsBefore} → ${alertsAfter}.`
+        `IA: 42h/sem (${modeHint}). Cargos/equipe intactos. ${plan.rationale} · Alertas: ${alertsBefore} → ${alertsAfter}.`
       );
     } catch (err) {
       const message =
@@ -618,7 +648,7 @@ export default function App() {
         setores,
         cargos,
         employees,
-        mode: '5x2',
+        mode: optimizeMode,
         scenario: activeScenario,
         overrides,
       });
@@ -819,6 +849,7 @@ export default function App() {
           setores={setores}
           cargos={cargos}
           store={store}
+          scheduleMode={mode}
           onSave={handleSaveEmployee}
           onDelete={editingEmployee ? handleDeleteEmployee : undefined}
           onClose={() => {

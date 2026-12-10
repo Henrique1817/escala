@@ -117,7 +117,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     Gestão de Escala
                   </span>
                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                    5x2
+                    {mode === '6x1'
+                      ? '6x1'
+                      : mode === '5x2_9h'
+                        ? '5x2·9h'
+                        : '5x2·8h24'}
                   </span>
                 </div>
                 <button
@@ -393,25 +397,36 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
           </div>
 
-          {/* 6x1 vs 5x2 Segmented Control */}
+          {/* 6x1 vs 5x2 (8h24) vs 5x2 9h */}
           <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
             <button
               onClick={() => onChangeMode('6x1')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${mode === '6x1'
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${mode === '6x1'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
                 }`}
             >
-              6x1 · 44h (atual)
+              6x1 · 44h
             </button>
             <button
               onClick={() => onChangeMode('5x2')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${mode === '5x2'
+              title="8h24/dia · folga Seg–Sáb · 42h/sem"
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${mode === '5x2'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
                 }`}
             >
-              5x2 · {store.targetWeeklyHours5x2}h (simulado)
+              5x2 · 8h24
+            </button>
+            <button
+              onClick={() => onChangeMode('5x2_9h')}
+              title="9h/dia · folga só Seg–Sex · sábado sempre 6h · 42h/sem"
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${mode === '5x2_9h'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+                }`}
+            >
+              5x2 · 9h
             </button>
           </div>
         </div>

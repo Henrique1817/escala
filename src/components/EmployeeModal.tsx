@@ -4,9 +4,11 @@ import {
   Cargo,
   ContractType,
   Employee,
+  ScheduleMode,
   Setor,
   StoreConfig,
   WorkTurno,
+  isNineHourFiveByTwo,
 } from '../types/schedule';
 import {
   bandFromTurno,
@@ -31,6 +33,8 @@ interface EmployeeModalProps {
   setores: Setor[];
   cargos: Cargo[];
   store: StoreConfig;
+  /** Modo atual da escala — no 5x2_9h a 2ª folga não pode ser sábado */
+  scheduleMode?: ScheduleMode;
   onSave: (emp: Employee) => void;
   onDelete?: (empId: string) => void;
   onClose: () => void;
@@ -42,10 +46,12 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   setores,
   cargos,
   store,
+  scheduleMode = '5x2',
   onSave,
   onDelete,
   onClose,
 }) => {
+  const restPoolEndsAt = isNineHourFiveByTwo(scheduleMode) ? 5 : 6;
   const initialCargo =
     cargos.find((c) => c.id === (employee?.cargoId ?? defaultCargoId)) ??
     cargos[0];
@@ -800,7 +806,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                           className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
                         >
                           {WEEKDAY_NAMES.map((d, i) =>
-                            i === 0 ? null : (
+                            i === 0 || i > restPoolEndsAt ? null : (
                               <option key={i} value={i}>
                                 2ª: {d}
                                 {restMode === 'rotativa' ? ' (início Sem. 1)' : ''}
@@ -813,11 +819,14 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   </div>
 
                   <p className="text-[11px] text-slate-500">
-                    Exatamente 2 folgas por semana (domingo→sábado): domingo
-                    fixo
-                    {restMode === 'rotativa'
-                      ? ' + 1 dia (seg–sáb) que só muda no domingo seguinte.'
-                      : ' + 1 dia fixo (seg–sáb).'}
+                    Exatamente 2 folgas por semana: domingo fixo
+                    {isNineHourFiveByTwo(scheduleMode)
+                      ? restMode === 'rotativa'
+                        ? ' + 1 dia (seg–sex; sábado sempre trabalha) que só muda no domingo seguinte.'
+                        : ' + 1 dia fixo (seg–sex; sábado sempre trabalha).'
+                      : restMode === 'rotativa'
+                        ? ' + 1 dia (seg–sáb) que só muda no domingo seguinte.'
+                        : ' + 1 dia fixo (seg–sáb).'}
                   </p>
                 </div>
               </div>

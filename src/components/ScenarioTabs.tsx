@@ -1,6 +1,11 @@
 import React from 'react';
 import { Info } from 'lucide-react';
-import { ScenarioCostSummary, ScenarioType, ScheduleMode } from '../types/schedule';
+import {
+  ScenarioCostSummary,
+  ScenarioType,
+  ScheduleMode,
+  isFiveByTwoMode,
+} from '../types/schedule';
 import { formatCurrencyBRL } from '../utils/time';
 
 interface ScenarioTabsProps {
@@ -49,7 +54,7 @@ export const ScenarioTabs: React.FC<ScenarioTabsProps> = ({
                     Recomendado
                   </span>
                 )}
-                {isActive && mode === '5x2' && (
+                {isActive && isFiveByTwoMode(mode) && (
                   <>
                     <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
                     <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-full" />

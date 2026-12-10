@@ -120,7 +120,8 @@ function contractTag(emp: Employee, mode: ScheduleMode): {
     return { label: 'PJ', className: 'reg-pj' };
   }
   return {
-    label: mode === '6x1' ? '6x1' : '5x2',
+    label:
+      mode === '6x1' ? '6x1' : mode === '5x2_9h' ? '5x2·9h' : '5x2',
     className: 'reg-fixo',
   };
 }
@@ -224,7 +225,8 @@ export async function exportScheduleToPdf(params: {
   const monthName = MONTH_NAMES[monthIndex];
   const monthNameUpper = monthName.toUpperCase();
   const monthNum = String(monthIndex + 1).padStart(2, '0');
-  const modeLabel = mode === '6x1' ? '6X1' : '5X2';
+  const modeLabel =
+    mode === '6x1' ? '6X1' : mode === '5x2_9h' ? '5X2 · 9h' : '5X2 · 8h24';
   const hoursLabel =
     mode === '6x1' ? '44h/sem' : `${store.targetWeeklyHours5x2}h/sem`;
   const satOpen = store.saturdayOpenTime ?? '08:00';

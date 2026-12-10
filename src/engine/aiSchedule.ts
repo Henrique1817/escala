@@ -1,15 +1,19 @@
 import {
   Cargo,
   Employee,
+  ScheduleMode,
   Setor,
   ShiftWindow,
   StoreConfig,
   WorkTurno,
+  isNineHourFiveByTwo,
 } from '../types/schedule';
 import { formatMinutesToTime, parseTimeToMinutes } from '../utils/time';
 import {
   buildSaturdayBandShift,
+  clampSecondRestDay,
   enforceSetorSecondRestSpacing,
+  getSecondRestDayPool,
   getWorkedMinutes,
   SECOND_REST_SETOR_GAP,
   SATURDAY_WORK_MINUTES,
@@ -31,8 +35,17 @@ export interface AiSchedulePlan {
   assignments: AiEmployeeAssignment[];
 }
 
-/** 8h24 úteis por dia → 42h/semana em 5 dias */
+/** 8h24 úteis por dia → 42h/semana em 5 dias (modo 5x2 clássico) */
 export const TARGET_DAILY_WORK_MIN = 8 * 60 + 24; // 504
+
+/** 9h úteis por dia → 42h/semana com 4 dias + sábado 6h (modo 5x2_9h) */
+export const TARGET_DAILY_WORK_MIN_9H = 9 * 60; // 540
+
+export function dailyWorkMinutesForMode(mode: ScheduleMode = '5x2'): number {
+  return isNineHourFiveByTwo(mode)
+    ? TARGET_DAILY_WORK_MIN_9H
+    : TARGET_DAILY_WORK_MIN;
+}
 
 /** Almoço: manhã/intermediário 1h20 · tarde 1h */
 export const LUNCH_MIN_BY_BAND: Record<AiBand, number> = {
@@ -86,7 +99,8 @@ export function inferTurnoFromShift(
 export function buildBandShift(
   band: AiBand,
   store: StoreConfig,
-  forSaturday = false
+  forSaturday = false,
+  dailyWorkMin: number = TARGET_DAILY_WORK_MIN
 ): ShiftWindow {
   if (forSaturday) {
     return buildSaturdayBandShift(band, store);
@@ -95,7 +109,7 @@ export function buildBandShift(
   const open = parseTimeToMinutes(store.openTime);
   const close = parseTimeToMinutes(store.closeTime);
   const lunchDur = LUNCH_MIN_BY_BAND[band];
-  const span = TARGET_DAILY_WORK_MIN + lunchDur;
+  const span = dailyWorkMin + lunchDur;
 
   if (band === 'morning') {
     const start = open;
@@ -146,27 +160,42 @@ export function buildBandShift(
 /** Aceita horário da IA no intermediário se permanecer perto da janela 10h–19h. */
 export function resolveMidWeekdayShift(
   aiShift: ShiftWindow | undefined,
-  store: StoreConfig
+  store: StoreConfig,
+  dailyWorkMin: number = TARGET_DAILY_WORK_MIN
 ): ShiftWindow {
-  const canonical = buildBandShift('mid', store, false);
+  const canonical = buildBandShift('mid', store, false, dailyWorkMin);
   if (!aiShift?.start || !aiShift?.end) return canonical;
 
   const start = parseTimeToMinutes(aiShift.start);
   const end = parseTimeToMinutes(aiShift.end);
   const lunchDur = LUNCH_MIN_BY_BAND.mid;
+  const endMinAllowed =
+    dailyWorkMin >= TARGET_DAILY_WORK_MIN_9H
+      ? 19 * 60
+      : MID_WINDOW.endMinAllowed;
+  const endMaxAllowed =
+    dailyWorkMin >= TARGET_DAILY_WORK_MIN_9H
+      ? 21 * 60 + 30
+      : MID_WINDOW.endMaxAllowed;
   const inWindow =
     start >= MID_WINDOW.startMinAllowed &&
     start <= MID_WINDOW.startMaxAllowed &&
-    end >= MID_WINDOW.endMinAllowed &&
-    end <= MID_WINDOW.endMaxAllowed;
+    end >= endMinAllowed &&
+    end <= endMaxAllowed;
 
   if (!inWindow) return canonical;
 
-  // Mantém entrada da IA e força 8h24 + almoço 1h20
+  // Mantém entrada da IA e força jornada diária + almoço 1h20
   const open = parseTimeToMinutes(store.openTime);
   const close = parseTimeToMinutes(store.closeTime);
-  const clampedStart = Math.max(open, Math.min(start, close - (TARGET_DAILY_WORK_MIN + lunchDur)));
-  const clampedEnd = Math.min(close, clampedStart + TARGET_DAILY_WORK_MIN + lunchDur);
+  const clampedStart = Math.max(
+    open,
+    Math.min(start, close - (dailyWorkMin + lunchDur))
+  );
+  const clampedEnd = Math.min(
+    close,
+    clampedStart + dailyWorkMin + lunchDur
+  );
 
   let lunchStart = aiShift.lunchStart
     ? parseTimeToMinutes(aiShift.lunchStart)
@@ -188,14 +217,15 @@ export function resolveMidWeekdayShift(
   };
 }
 
-/** Sempre força o bloco canônico do turno (8h24 + almoço correto). */
+/** Sempre força o bloco canônico do turno (8h24 ou 9h + almoço correto). */
 export function normalizeShiftTo42hDay(
   _shift: ShiftWindow,
   band: AiBand,
   store: StoreConfig,
-  forSaturday = false
+  forSaturday = false,
+  dailyWorkMin: number = TARGET_DAILY_WORK_MIN
 ): ShiftWindow {
-  return buildBandShift(band, store, forSaturday);
+  return buildBandShift(band, store, forSaturday, dailyWorkMin);
 }
 
 function shiftCodeForBand(band: AiBand): string {
@@ -211,9 +241,13 @@ function shiftCodeForBand(band: AiBand): string {
 export function applyAiSchedulePlan(
   employees: Employee[],
   plan: AiSchedulePlan,
-  store: StoreConfig
+  store: StoreConfig,
+  mode: ScheduleMode = '5x2'
 ): Employee[] {
   const byId = new Map(plan.assignments.map((a) => [a.employeeId, a]));
+  const pool = getSecondRestDayPool(mode);
+  const dailyWorkMin = dailyWorkMinutesForMode(mode);
+  const poolLen = pool.length;
 
   // Preferência: intermediário não folga no mesmo dia do Atendente 1 (cobre a lacuna)
   const atendente1 = employees.find((e) => {
@@ -225,7 +259,7 @@ export function applyAiSchedulePlan(
   });
   const a1Assignment = atendente1 ? byId.get(atendente1.id) : undefined;
   const a1Second = a1Assignment
-    ? Math.min(6, Math.max(1, Math.round(a1Assignment.secondRestDay)))
+    ? clampSecondRestDay(Math.round(a1Assignment.secondRestDay), mode)
     : undefined;
 
   const preferredSeconds = new Map<string, number>();
@@ -236,7 +270,7 @@ export function applyAiSchedulePlan(
     const a = byId.get(emp.id);
     if (!a) return emp;
 
-    let second = Math.min(6, Math.max(1, Math.round(a.secondRestDay)));
+    let second = clampSecondRestDay(Math.round(a.secondRestDay), mode);
     // Respeita turno preferido intermediário mesmo se a IA mandar morning/afternoon
     const preferredBand = emp.turno
       ? bandFromTurno(emp.turno)
@@ -249,16 +283,17 @@ export function applyAiSchedulePlan(
           : preferredBand;
 
     if (band === 'mid' && a1Second != null && second === a1Second) {
-      // Empurra 2 dias para cobrir a folga do Atendente 1
-      second = ((a1Second - 1 + SECOND_REST_SETOR_GAP) % 6) + 1;
+      // Empurra gap dias no pool para cobrir a folga do Atendente 1
+      const idx = Math.max(0, pool.indexOf(a1Second));
+      second = pool[(idx + SECOND_REST_SETOR_GAP) % poolLen] ?? second;
     }
 
     preferredSeconds.set(emp.id, second);
 
     const weekday =
       band === 'mid'
-        ? resolveMidWeekdayShift(a.weekdayShift, store)
-        : buildBandShift(band, store, false);
+        ? resolveMidWeekdayShift(a.weekdayShift, store, dailyWorkMin)
+        : buildBandShift(band, store, false, dailyWorkMin);
     const saturday =
       emp.current6x1.saturday?.start && emp.current6x1.saturday?.end
         ? {
@@ -267,7 +302,7 @@ export function applyAiSchedulePlan(
             lunchEnd: emp.current6x1.saturday.lunchEnd || '',
             end: emp.current6x1.saturday.end,
           }
-        : buildBandShift(band, store, true);
+        : buildBandShift(band, store, true, dailyWorkMin);
     const turno = turnoFromBand(band);
 
     return {
@@ -298,7 +333,7 @@ export function applyAiSchedulePlan(
     };
   });
 
-  return enforceSetorSecondRestSpacing(mapped, preferredSeconds);
+  return enforceSetorSecondRestSpacing(mapped, preferredSeconds, mode);
 }
 
 export function buildAiSchedulePromptPayload(params: {
@@ -308,18 +343,40 @@ export function buildAiSchedulePromptPayload(params: {
   cargos: Cargo[];
   setores: Setor[];
   employees: Employee[];
+  mode?: ScheduleMode;
 }) {
-  const { year, monthIndex, store, cargos, setores, employees } = params;
+  const {
+    year,
+    monthIndex,
+    store,
+    cargos,
+    setores,
+    employees,
+    mode = '5x2',
+  } = params;
   const fixed = employees.filter(
     (e) => !(e.contractType === 'PJ' && e.pjNoFixedSchedule)
   );
+  const dailyWorkMin = dailyWorkMinutesForMode(mode);
+  const nineHour = isNineHourFiveByTwo(mode);
+  const dailyLabel = nineHour ? '9h' : '8h24';
 
-  const morningExample = buildBandShift('morning', store, false);
-  const midExample = buildBandShift('mid', store, false);
-  const afternoonExample = buildBandShift('afternoon', store, false);
-  const saturdayMorning = buildBandShift('morning', store, true);
-  const saturdayMid = buildBandShift('mid', store, true);
-  const saturdayAfternoon = buildBandShift('afternoon', store, true);
+  const morningExample = buildBandShift('morning', store, false, dailyWorkMin);
+  const midExample = buildBandShift('mid', store, false, dailyWorkMin);
+  const afternoonExample = buildBandShift(
+    'afternoon',
+    store,
+    false,
+    dailyWorkMin
+  );
+  const saturdayMorning = buildBandShift('morning', store, true, dailyWorkMin);
+  const saturdayMid = buildBandShift('mid', store, true, dailyWorkMin);
+  const saturdayAfternoon = buildBandShift(
+    'afternoon',
+    store,
+    true,
+    dailyWorkMin
+  );
 
   const atendente1Ids = fixed
     .filter((e) => {
@@ -328,19 +385,35 @@ export function buildAiSchedulePromptPayload(params: {
     })
     .map((e) => e.id);
 
+  const weeklyGoals = nineHour
+    ? [
+        `Cada funcionário trabalha exatamente ${dailyLabel} úteis (${dailyWorkMin} min) nos dias de semana.`,
+        'Carga semanal: 4 dias × 9h + sábado 6h = 42h (a 2ª folga é um dia Seg–Sex).',
+        'PROIBIDO folgar no sábado: secondRestDay só pode ser 1–5 (Seg–Sex). Sábado sempre trabalha 6h.',
+      ]
+    : [
+        `Cada funcionário trabalha exatamente ${dailyLabel} úteis por dia (42h/semana em 5 dias).`,
+        'A 2ª folga pode ser Seg–Sáb (1–6).',
+      ];
+
   return {
     rules: {
+      scheduleMode: mode,
       weeklyHoursTarget: 42,
-      dailyWorkedMinutesTarget: TARGET_DAILY_WORK_MIN,
-      dailyWorkedLabel: '8h24',
+      dailyWorkedMinutesTarget: dailyWorkMin,
+      dailyWorkedLabel: dailyLabel,
       saturdayWorkedMinutes: SATURDAY_WORK_MINUTES,
       saturdayWorkedLabel: '6h',
+      saturdayAlwaysWork: nineHour,
       storeOpen: store.openTime,
       storeClose: store.closeTime,
       saturdayOpen: store.saturdayOpenTime ?? '08:00',
       saturdayClose: store.saturdayCloseTime ?? '20:00',
       sundayAlwaysOff: true,
-      secondRestDayMustBeMondayToSaturday: true,
+      secondRestDayMin: 1,
+      secondRestDayMax: nineHour ? 5 : 6,
+      secondRestDayMustBeMondayToFriday: nineHour,
+      secondRestDayMustBeMondayToSaturday: !nineHour,
       morning: {
         band: 'morning',
         lunchMinutes: LUNCH_MIN_BY_BAND.morning,
@@ -354,7 +427,9 @@ export function buildAiSchedulePromptPayload(params: {
         band: 'mid',
         lunchMinutes: LUNCH_MIN_BY_BAND.mid,
         lunchLabel: '1h20',
-        windowHint: 'perto de 10:00–19:00 (referência 6x1)',
+        windowHint: nineHour
+          ? 'perto de 10:00–20:20 (9h úteis + almoço 1h20)'
+          : 'perto de 10:00–19:00 (referência 6x1)',
         exampleShift: midExample,
         saturdayExampleShift: saturdayMid,
         workedCheck: getWorkedMinutes(midExample),
@@ -372,19 +447,19 @@ export function buildAiSchedulePromptPayload(params: {
         workedCheck: getWorkedMinutes(afternoonExample),
       },
       goals: [
-        'Cada funcionário trabalha exatamente 8h24 úteis por dia (42h/semana em 5 dias).',
-        'Manhã: almoço 1h20; cobre a abertura (07:50).',
-        'Intermediário (band=mid): janela perto de 10:00–19:00, almoço 1h20 (~14:00–15:20); 8h24 úteis.',
-        'Tarde: almoço 1h00; cobre o fechamento (21:00).',
+        ...weeklyGoals,
+        'Manhã: almoço 1h20; cobre a abertura.',
+        `Intermediário (band=mid): almoço 1h20; ${dailyLabel} úteis.`,
+        'Tarde: almoço 1h00; cobre o fechamento.',
         'Use os exampleShift fornecidos (ou equivalentes com os mesmos minutos úteis/almoço).',
         'Respeite o campo turno preferido do funcionário quando existir; só mude se for necessário para cobertura.',
-        'INTERMEDIÁRIO: quem tem turnoPreferido=intermediario DEVE receber band=mid. Adeque o horário sem fugir da janela ~10h–19h.',
+        'INTERMEDIÁRIO: quem tem turnoPreferido=intermediario DEVE receber band=mid.',
         'INTERMEDIÁRIO: a 2ª folga NÃO pode ser no mesmo dia do Atendente 1 — ele cobre a lacuna do Atendente 1.',
-        `Defina a 2ª folga (seg–sáb) com espaçamento de pelo menos ${SECOND_REST_SETOR_GAP} dias entre pessoas do MESMO SETOR. Domingo continua fixo.`,
+        `Defina a 2ª folga (${nineHour ? 'seg–sex' : 'seg–sáb'}) com espaçamento de pelo menos ${SECOND_REST_SETOR_GAP} dias entre pessoas do MESMO SETOR. Domingo continua fixo.`,
         'Domingo é sempre folga.',
         'PROIBIDO: alterar cargo, setor, nome ou contrato; inventar ou remover funcionários; devolver IDs que não estão na lista.',
         'Só escolha band (morning/mid/afternoon), secondRestDay e horários canônicos para os employeeId já existentes.',
-        `SÁBADO: jornada de exatamente ${SATURDAY_WORK_MINUTES} min (6h), sem almoço.`,
+        `SÁBADO: jornada de exatamente ${SATURDAY_WORK_MINUTES} min (6h), sem almoço${nineHour ? ' — e nunca é dia de folga' : ''}.`,
         'REGRA CRÍTICA: farmacêutico no turno cobre vários cargos ao mesmo tempo (balconista, atendente 1/2, caixa e demais essenciais).',
       ],
       atendente1EmployeeIds: atendente1Ids,

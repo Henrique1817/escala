@@ -389,7 +389,12 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-600">
-                  Inspetor do Dia · {mode.toUpperCase()}
+                  Inspetor do Dia ·{' '}
+                  {mode === '5x2_9h'
+                    ? '5X2 · 9h'
+                    : mode === '5x2'
+                      ? '5X2 · 8h24'
+                      : '6X1'}
                 </div>
                 <h3 className="text-base font-bold text-slate-900">
                   {WEEKDAY_NAMES[selectedAnalysis.dayOfWeek]},{' '}

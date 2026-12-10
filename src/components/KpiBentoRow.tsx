@@ -13,6 +13,7 @@ import {
   ScenarioType,
   ScheduleMode,
   Setor,
+  isFiveByTwoMode,
 } from '../types/schedule';
 import { formatCurrencyBRL } from '../utils/time';
 
@@ -57,7 +58,7 @@ export const KpiBentoRow: React.FC<KpiBentoRowProps> = ({
             Cenário 5x2
           </span>
           <div className="flex items-center gap-2">
-            {mode === '5x2' && (
+            {isFiveByTwoMode(mode) && (
               <button
                 onClick={onOpenOvertimeModal}
                 className="text-[10px] font-semibold text-blue-600 hover:text-blue-700 hover:underline"
@@ -67,12 +68,16 @@ export const KpiBentoRow: React.FC<KpiBentoRowProps> = ({
             )}
             <span
               className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
-                mode === '5x2'
+                isFiveByTwoMode(mode)
                   ? 'bg-blue-50 text-blue-700 border border-blue-200'
                   : 'bg-slate-100 text-slate-500'
               }`}
             >
-              {mode === '5x2' ? 'Simulação ativa' : 'Modo 6x1'}
+              {isFiveByTwoMode(mode)
+                ? mode === '5x2_9h'
+                  ? 'Simulação 9h'
+                  : 'Simulação 8h24'
+                : 'Modo 6x1'}
             </span>
           </div>
         </div>
@@ -126,7 +131,7 @@ export const KpiBentoRow: React.FC<KpiBentoRowProps> = ({
                 : activeSummary?.simulatedMonthlyCost5x2 ?? 0
             )}
           </span>
-          {mode === '5x2' && delta > 0 && (
+          {isFiveByTwoMode(mode) && delta > 0 && (
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">
               +{formatCurrencyBRL(delta)}
             </span>
@@ -140,7 +145,9 @@ export const KpiBentoRow: React.FC<KpiBentoRowProps> = ({
               {formatCurrencyBRL(activeSummary?.currentMonthlyCost6x1 ?? 0)}
             </strong>
           </span>
-          {mode === '5x2' && activeSummary && activeSummary.extraHiresNeeded > 0 && (
+          {isFiveByTwoMode(mode) &&
+            activeSummary &&
+            activeSummary.extraHiresNeeded > 0 && (
             <span className="text-blue-600 font-semibold">
               · +{activeSummary.extraHiresNeeded} vaga(s)
             </span>
