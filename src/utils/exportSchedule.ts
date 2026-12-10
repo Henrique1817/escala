@@ -3,17 +3,101 @@ import { jsPDF } from 'jspdf';
 import {
   Cargo,
   DayAnalysis,
+  DayEmployeeSchedule,
   Employee,
   ScheduleMode,
   Setor,
+  ShiftWindow,
   StoreConfig,
 } from '../types/schedule';
 import {
   MONTH_NAMES,
   WEEKDAY_NAMES,
   formatMinutesToColonDuration,
+  parseTimeToMinutes,
 } from './time';
 import { workedMinutesForTotals } from '../engine/scheduleEngine';
+
+/** Faixas visuais do PDF de referência (escala_dezembro_2026.pdf). */
+type VisualBand =
+  | 'abertura'
+  | 'intermediario'
+  | 'tarde'
+  | 'fechamento'
+  | 'domingo';
+
+const BAND_STYLE: Record<
+  VisualBand,
+  { bg: string; text: string; chip: string; chipBorder: string; label: string }
+> = {
+  abertura: {
+    bg: '#eaf3fc',
+    text: '#164e7a',
+    chip: '#e3f0fb',
+    chipBorder: '#b9cbe3',
+    label: 'Abertura',
+  },
+  intermediario: {
+    bg: '#fef6e3',
+    text: '#8a5a00',
+    chip: '#fdf1d6',
+    chipBorder: '#eab64a',
+    label: 'Intermediário',
+  },
+  tarde: {
+    bg: '#f2eefc',
+    text: '#53389e',
+    chip: '#ece7fb',
+    chipBorder: '#c4b5fd',
+    label: 'Tarde',
+  },
+  fechamento: {
+    bg: '#fdf0e8',
+    text: '#9a4312',
+    chip: '#fce8dc',
+    chipBorder: '#f0b27a',
+    label: 'Fechamento',
+  },
+  domingo: {
+    bg: '#e6eef8',
+    text: '#164e7a',
+    chip: '#e6eef8',
+    chipBorder: '#b9cbe3',
+    label: 'Domingo / feriado',
+  },
+};
+
+function classifyVisualBand(
+  da: DayAnalysis,
+  emp: Employee,
+  shift: ShiftWindow
+): VisualBand {
+  if (da.dayOfWeek === 0) return 'domingo';
+
+  const start = parseTimeToMinutes(shift.start);
+  const end = parseTimeToMinutes(shift.end);
+  const open = parseTimeToMinutes(da.effectiveOpenTime);
+  const close = parseTimeToMinutes(da.effectiveCloseTime);
+  const isSatOrHoliday = da.dayOfWeek === 6 || da.isHoliday;
+
+  if (isSatOrHoliday) {
+    const mid = open + Math.floor((close - open) / 2);
+    if (end <= mid + 30) return 'abertura';
+    if (start >= mid - 30) return 'fechamento';
+    return 'intermediario';
+  }
+
+  if (emp.turno === 'manha') return 'abertura';
+  if (emp.turno === 'intermediario') return 'intermediario';
+  if (emp.turno === 'tarde') {
+    return end >= close - 45 ? 'fechamento' : 'tarde';
+  }
+
+  if (start <= open + 90) return 'abertura';
+  if (start >= 9 * 60 + 30 && start < 11 * 60 + 30) return 'intermediario';
+  if (end >= close - 45) return 'fechamento';
+  return 'tarde';
+}
 
 function downloadTextFile(content: string, filename: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -50,6 +134,11 @@ export async function exportScheduleToPdf(params: {
 
   const monthName = MONTH_NAMES[monthIndex];
   const monthNum = String(monthIndex + 1).padStart(2, '0');
+  const modeLabel = mode === '6x1' ? '6X1' : '5X2';
+  const hoursLabel =
+    mode === '6x1' ? '44h/sem' : `${store.targetWeeklyHours5x2}h/sem`;
+  const satOpen = store.saturdayOpenTime ?? '08:00';
+  const satClose = store.saturdayCloseTime ?? '20:00';
 
   const dayHeadersHtml = dayAnalyses
     .map((d) => {
@@ -59,10 +148,10 @@ export async function exportScheduleToPdf(params: {
       const cls = d.isHoliday
         ? 'th-fer'
         : isSun
-        ? 'th-sun'
-        : isSat
-        ? 'th-sat'
-        : '';
+          ? 'th-sun'
+          : isSat
+            ? 'th-sat'
+            : '';
       return `<th class="${cls}">
         <div class="d-num">${String(d.day).padStart(2, '0')}</div>
         <div class="d-wk">${wk}</div>
@@ -98,7 +187,7 @@ export async function exportScheduleToPdf(params: {
 
           if (!sched) return '<td class="cell-empty">-</td>';
 
-          if (sched.isOff) {
+          if (sched.isOff || da.dayOfWeek === 0) {
             offDates.push(`${dayStr}/${monthNum} (${wk})`);
             return `<td class="cell-off"><span class="badge-off">FOLGA</span></td>`;
           }
@@ -114,15 +203,13 @@ export async function exportScheduleToPdf(params: {
               store,
               sched
             );
-            // Domingo / loja fechada: não exibe turno nem soma horas
-            if (da.dayOfWeek === 0) {
-              return `<td class="cell-off"><span class="badge-off">FOLGA</span></td>`;
-            }
+            const band = classifyVisualBand(da, emp, sched.shift);
+            const style = BAND_STYLE[band];
             const isPj = emp.contractType === 'PJ';
-            return `<td class="${isPj ? 'cell-pj-shift' : 'cell-work'}">
+            return `<td class="cell-band ${isPj ? 'cell-pj-shift' : ''}" style="background:${style.bg} !important">
               <div class="t-shift">
-                <span class="t-in">${sched.shift.start}</span>
-                <span class="t-out">${sched.shift.end}</span>
+                <span class="t-in" style="color:${style.text}">${sched.shift.start}</span>
+                <span class="t-out" style="color:${style.text}">${sched.shift.end}</span>
               </div>
             </td>`;
           }
@@ -164,7 +251,7 @@ export async function exportScheduleToPdf(params: {
   const offSummaryRowHtml = dayAnalyses
     .map((da) => {
       const offNames = da.schedules
-        .filter((s) => s.isOff)
+        .filter((s) => s.isOff || da.dayOfWeek === 0)
         .map((s) => s.employee.name.split(' ')[0]);
       if (offNames.length === 0) {
         return `<td class="cell-mgr-off"><span class="muted">—</span></td>`;
@@ -178,8 +265,12 @@ export async function exportScheduleToPdf(params: {
 
   const workingSummaryRowHtml = dayAnalyses
     .map((da) => {
+      if (da.dayOfWeek === 0) {
+        return `<td class="cell-mgr-cnt">0</td>`;
+      }
       const count = da.schedules.filter(
-        (s) => !s.isOff && (!s.isPjFlexible || s.shift !== null)
+        (s: DayEmployeeSchedule) =>
+          !s.isOff && (!s.isPjFlexible || s.shift !== null)
       ).length;
       return `<td class="cell-mgr-cnt">${count}</td>`;
     })
@@ -204,6 +295,44 @@ export async function exportScheduleToPdf(params: {
     )
     .join('');
 
+  const legendChips = [
+    {
+      label: 'Dia de descanso',
+      bg: '#fbe3e3',
+      border: '#f3c4c4',
+      swatch: '#a8282c',
+    },
+    {
+      label: 'CLT · Turno fixo',
+      bg: '#e3edfb',
+      border: '#b9cbe3',
+      swatch: '#2558a8',
+    },
+    {
+      label: 'PJ · Flexível',
+      bg: '#f0e6fb',
+      border: '#d8b4fe',
+      swatch: '#7a3fb5',
+    },
+    ...(['abertura', 'intermediario', 'tarde', 'fechamento', 'domingo'] as VisualBand[]).map(
+      (b) => ({
+        label: BAND_STYLE[b].label,
+        bg: BAND_STYLE[b].chip,
+        border: BAND_STYLE[b].chipBorder,
+        swatch: BAND_STYLE[b].text,
+      })
+    ),
+  ]
+    .map(
+      (item) => `<span class="leg-item">
+        <span class="leg-chip" style="background:${item.bg};border-color:${item.border}">
+          <span class="leg-swatch" style="background:${item.swatch}"></span>
+        </span>
+        ${item.label}
+      </span>`
+    )
+    .join('');
+
   const html = `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -216,8 +345,8 @@ export async function exportScheduleToPdf(params: {
     }
     * { box-sizing: border-box; }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      color: #0f172a;
+      font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+      color: #0f2440;
       margin: 0;
       padding: 16px;
       background: #ffffff;
@@ -227,8 +356,9 @@ export async function exportScheduleToPdf(params: {
     .header {
       display: flex;
       justify-content: space-between;
-      align-items: flex-end;
-      border-bottom: 2px solid #1e293b;
+      align-items: flex-start;
+      gap: 16px;
+      border-bottom: 2px solid #1e3a5f;
       padding-bottom: 10px;
       margin-bottom: 12px;
     }
@@ -237,23 +367,44 @@ export async function exportScheduleToPdf(params: {
       font-weight: 800;
       letter-spacing: -0.02em;
       margin: 0;
+      color: #0f2440;
     }
     .subtitle {
       font-size: 11px;
       color: #475569;
-      margin-top: 3px;
+      margin-top: 4px;
+      line-height: 1.35;
     }
     .legend {
       display: flex;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 8px 10px;
       align-items: center;
-      font-size: 11px;
+      justify-content: flex-end;
+      font-size: 10px;
+      color: #334155;
+      max-width: 620px;
     }
     .leg-item {
       display: inline-flex;
       align-items: center;
       gap: 5px;
       font-weight: 600;
+      white-space: nowrap;
+    }
+    .leg-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      border: 1px solid #cbd5e1;
+    }
+    .leg-swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
     }
     .export-root {
       width: 2400px;
@@ -268,7 +419,7 @@ export async function exportScheduleToPdf(params: {
       font-size: 9px;
     }
     table.matrix th, table.matrix td {
-      border: 1px solid #cbd5e1;
+      border: 1px solid #d5dde7;
       padding: 4px 2px;
       text-align: center;
       vertical-align: middle;
@@ -300,12 +451,12 @@ export async function exportScheduleToPdf(params: {
       min-width: 70px !important;
       font-size: 9px;
     }
-    th.th-sun { background: #eff6ff !important; color: #1d4ed8 !important; }
+    th.th-sun { background: #e6eef8 !important; color: #164e7a !important; }
     th.th-sat { background: #f8fafc !important; }
-    th.th-fer { background: #e0f2fe !important; color: #0369a1 !important; }
+    th.th-fer { background: #e6eef8 !important; color: #164e7a !important; }
     .d-num { font-size: 11px; font-weight: 800; line-height: 1.1; }
     .d-wk { font-size: 8px; text-transform: uppercase; color: #64748b; }
-    .d-fer { font-size: 7px; font-weight: 800; color: #0284c7; margin-top: 1px; }
+    .d-fer { font-size: 7px; font-weight: 800; color: #1d5fa8; margin-top: 1px; }
     .col-emp {
       text-align: left !important;
       padding: 5px 6px !important;
@@ -313,7 +464,7 @@ export async function exportScheduleToPdf(params: {
     }
     .emp-row { display: flex; align-items: center; gap: 6px; }
     .dot { width: 6px; height: 22px; border-radius: 3px; flex-shrink: 0; }
-    .emp-name { font-size: 10.5px; font-weight: 700; color: #0f172a; }
+    .emp-name { font-size: 10.5px; font-weight: 700; color: #0f2440; }
     .emp-meta { font-size: 8.5px; color: #64748b; }
     .reg {
       font-size: 7.5px;
@@ -322,12 +473,12 @@ export async function exportScheduleToPdf(params: {
       font-weight: 700;
       vertical-align: middle;
     }
-    .reg-clt { background: #dbeafe; color: #1d4ed8; }
-    .reg-pj { background: #f3e8ff; color: #7e22ce; }
-    .cell-off { background: #fef2f2 !important; }
+    .reg-clt { background: #e3edfb; color: #2558a8; }
+    .reg-pj { background: #f0e6fb; color: #7a3fb5; }
+    .cell-off { background: #fdf1f1 !important; }
     .badge-off {
       display: inline-block;
-      background: #dc2626;
+      background: #a8282c;
       color: #ffffff;
       font-weight: 800;
       font-size: 8px;
@@ -340,11 +491,11 @@ export async function exportScheduleToPdf(params: {
     .badge-pj {
       font-size: 7.5px;
       font-weight: 700;
-      color: #7e22ce;
+      color: #7a3fb5;
       white-space: nowrap;
     }
-    .cell-work { background: #ffffff; }
-    .cell-pj-shift { background: #faf5ff !important; }
+    .cell-band { background: #ffffff; }
+    .cell-pj-shift { outline: 1px solid rgba(122, 63, 181, 0.18); }
     .t-shift {
       display: flex;
       flex-direction: column;
@@ -355,20 +506,19 @@ export async function exportScheduleToPdf(params: {
     .t-in {
       font-size: 8.5px;
       font-weight: 700;
-      color: #0f172a;
       line-height: 1.15;
       white-space: nowrap;
     }
     .t-out {
       font-size: 8px;
-      font-weight: 500;
-      color: #475569;
+      font-weight: 600;
       line-height: 1.15;
       white-space: nowrap;
+      opacity: 0.92;
     }
     .col-tot { background: #f8fafc; }
-    .tot-off { font-size: 8.5px; font-weight: 700; color: #b91c1c; white-space: nowrap; }
-    .tot-hr { font-size: 8.5px; font-weight: 700; color: #0f172a; margin-top: 2px; white-space: nowrap; }
+    .tot-off { font-size: 8.5px; font-weight: 700; color: #a8282c; white-space: nowrap; }
+    .tot-hr { font-size: 8.5px; font-weight: 700; color: #0f2440; margin-top: 2px; white-space: nowrap; }
     .mgr-row th, .mgr-row td { background: #f8fafc !important; }
     .cell-mgr-off {
       font-size: 7px;
@@ -381,7 +531,7 @@ export async function exportScheduleToPdf(params: {
       display: block;
       font-size: 10px;
       font-weight: 800;
-      color: #b91c1c;
+      color: #a8282c;
     }
     .mgr-names {
       display: block;
@@ -397,7 +547,7 @@ export async function exportScheduleToPdf(params: {
     .section-title {
       font-size: 12px;
       font-weight: 800;
-      color: #1e293b;
+      color: #0f2440;
       margin: 14px 0 8px;
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -409,7 +559,7 @@ export async function exportScheduleToPdf(params: {
       width: 2400px;
     }
     .emp-card {
-      border: 1px solid #cbd5e1;
+      border: 1px solid #d5dde7;
       border-radius: 8px;
       padding: 7px 9px;
       background: #f8fafc;
@@ -441,8 +591,8 @@ export async function exportScheduleToPdf(params: {
       font-weight: 700;
       cursor: pointer;
     }
-    .btn-download { background: #0f172a; color: #fff; }
-    .btn-print { background: #2563eb; color: #fff; }
+    .btn-download { background: #0f2440; color: #fff; }
+    .btn-print { background: #2558a8; color: #fff; }
     .hint { font-size: 11px; color: #64748b; }
     @media print {
       .no-print { display: none !important; }
@@ -462,17 +612,14 @@ export async function exportScheduleToPdf(params: {
     <div>
       <h1 class="title">Matriz de Escala &amp; Folgas — ${monthName} ${year}</h1>
       <div class="subtitle">
-        <strong>${store.name}</strong> · Escala <strong>${mode.toUpperCase()}</strong> (${
-    mode === '6x1' ? '44h' : `${store.targetWeeklyHours5x2}h`
-  }/sem) · Seg–Sex/Dom: ${store.openTime}–${store.closeTime} · Sáb/Feriados: ${
-    store.saturdayOpenTime ?? '09:00'
-  }–${store.saturdayCloseTime ?? '20:00'}
+        <strong>${store.name}</strong>
+        &nbsp;·&nbsp; Escala <strong>${modeLabel}</strong> (${hoursLabel})
+        &nbsp;·&nbsp; Seg–Sex/Dom: ${store.openTime}–${store.closeTime}
+        &nbsp;·&nbsp; Sáb/Feriados: ${satOpen}–${satClose}
       </div>
     </div>
     <div class="legend">
-      <span class="leg-item"><span class="badge-off">FOLGA</span> Dia de descanso</span>
-      <span class="leg-item"><span class="reg reg-clt">CLT</span> Turno fixo</span>
-      <span class="leg-item"><span class="reg reg-pj">PJ</span> Flexível</span>
+      ${legendChips}
     </div>
   </div>
 
@@ -537,7 +684,6 @@ export async function exportScheduleToPdf(params: {
     await renderHtmlToPdfDownload(html, `${fileBase}.pdf`);
   } catch (err) {
     console.error('Falha ao gerar PDF:', err);
-    // Fallback: HTML da mesma tela
     downloadTextFile(html, `${fileBase}.html`, 'text/html;charset=utf-8');
   }
 
@@ -677,8 +823,8 @@ export function exportScheduleToCsv(params: {
       emp.contractType === 'PJ' && emp.pjNoFixedSchedule
         ? 'PJ Flexível'
         : emp.restMode === 'fixa'
-        ? 'Fixa'
-        : 'Rotativa';
+          ? 'Fixa'
+          : 'Rotativa';
 
     let totalMin = 0;
     const offDates: string[] = [];
@@ -731,7 +877,6 @@ export function exportScheduleToCsv(params: {
     ];
   });
 
-  // Seção extra para o Gestor: quem folga em cada dia e quantos trabalham
   const blankRow = Array(headers.length).fill('');
   const managerSectionTitle = [
     'RESUMO DIÁRIO DE FOLGAS PARA O GESTOR',
