@@ -36,6 +36,100 @@ const ESSENTIAL_DAILY_NAME_RE =
 /** Segunda–sábado (a 2ª folga rotaciona só nesses dias; domingo é sempre folga). */
 export const MON_SAT_DAYS = [1, 2, 3, 4, 5, 6] as const;
 
+/** Distância mínima (circular Seg–Sáb) entre 2ªs folgas no mesmo setor. */
+export const SECOND_REST_SETOR_GAP = 2;
+
+/** Distância circular entre dois dias Mon–Sáb (1…6). Ex.: Seg↔Qua = 2. */
+export function circularMonSatDistance(a: number, b: number): number {
+  const ia = MON_SAT_DAYS.indexOf(a as (typeof MON_SAT_DAYS)[number]);
+  const ib = MON_SAT_DAYS.indexOf(b as (typeof MON_SAT_DAYS)[number]);
+  if (ia < 0 || ib < 0) return 0;
+  const n = MON_SAT_DAYS.length;
+  const d = Math.abs(ia - ib);
+  return Math.min(d, n - d);
+}
+
+/**
+ * Reposiciona a 2ª folga (domingo continua fixo) para que, no mesmo setor,
+ * as folgas fiquem com pelo menos 2 dias de espaçamento (ex.: Atendente 1 Seg,
+ * Atendente 2 Qua). Não altera cargo/equipe.
+ */
+export function enforceSetorSecondRestSpacing(
+  employees: Employee[],
+  preferredById?: Map<string, number>
+): Employee[] {
+  const bySetor = new Map<string, Employee[]>();
+  for (const emp of employees) {
+    if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) continue;
+    const list = bySetor.get(emp.setorId) ?? [];
+    list.push(emp);
+    bySetor.set(emp.setorId, list);
+  }
+
+  const assigned = new Map<string, number>();
+
+  for (const [, group] of bySetor) {
+    if (group.length <= 1) {
+      const only = group[0];
+      const pref =
+        preferredById?.get(only.id) ??
+        normalizeRestDays5x2(only.restDays5x2)[1];
+      assigned.set(only.id, pref);
+      continue;
+    }
+
+    const sorted = [...group].sort((a, b) =>
+      a.name.localeCompare(b.name, 'pt-BR')
+    );
+    const used: number[] = [];
+
+    for (const emp of sorted) {
+      const preferredRaw =
+        preferredById?.get(emp.id) ??
+        normalizeRestDays5x2(emp.restDays5x2)[1];
+      const preferred = MON_SAT_DAYS.includes(
+        preferredRaw as (typeof MON_SAT_DAYS)[number]
+      )
+        ? preferredRaw
+        : 2;
+
+      let best = preferred;
+      let bestScore = -Infinity;
+
+      for (const day of MON_SAT_DAYS) {
+        const gaps = used.map((u) => circularMonSatDistance(day, u));
+        const minGap = gaps.length ? Math.min(...gaps) : SECOND_REST_SETOR_GAP;
+        const preferredBonus = day === preferred ? 3 : 0;
+        // Prioriza gap ≥ 2; depois maximiza o menor gap; depois mantém preferência
+        const score =
+          (minGap >= SECOND_REST_SETOR_GAP ? 1000 : 0) +
+          minGap * 20 +
+          preferredBonus;
+        if (score > bestScore) {
+          bestScore = score;
+          best = day;
+        }
+      }
+
+      used.push(best);
+      assigned.set(emp.id, best);
+    }
+  }
+
+  return employees.map((emp) => {
+    const day = assigned.get(emp.id);
+    if (day == null) return emp;
+    return {
+      ...emp,
+      restDays5x2: [0, day] as [number, number],
+      current6x1: {
+        ...emp.current6x1,
+        restDayOfWeek: day,
+      },
+    };
+  });
+}
+
 /** Cargos que precisam ter pelo menos N pessoas no dia (padrão: balconista, atendente, farmacêutico). */
 export function getRequiredDailyMin(cargo: Cargo): number {
   if (typeof cargo.requiredDailyMin === 'number') {
@@ -87,7 +181,7 @@ export function isEmployeePresentOnDay(s: DayEmployeeSchedule): boolean {
 export const SATURDAY_WORK_MINUTES = 6 * 60;
 
 export function buildSaturdayBandShift(
-  band: 'morning' | 'afternoon',
+  band: 'morning' | 'afternoon' | 'mid',
   store: StoreConfig
 ): ShiftWindow {
   const open = parseTimeToMinutes(store.saturdayOpenTime ?? '08:00');
@@ -96,6 +190,19 @@ export function buildSaturdayBandShift(
 
   if (band === 'morning') {
     const start = open;
+    const end = Math.min(close, start + span);
+    return {
+      start: formatMinutesToTime(start),
+      lunchStart: '',
+      lunchEnd: '',
+      end: formatMinutesToTime(end),
+    };
+  }
+
+  if (band === 'mid') {
+    // Sábado intermediário: 6h no meio da janela (ex.: 11:00–17:00)
+    const mid = open + Math.floor((close - open) / 2);
+    const start = Math.max(open, mid - Math.floor(span / 2));
     const end = Math.min(close, start + span);
     return {
       start: formatMinutesToTime(start),
@@ -115,10 +222,14 @@ export function buildSaturdayBandShift(
   };
 }
 
-function saturdayBandForEmployee(emp: Employee): 'morning' | 'afternoon' {
+function saturdayBandForEmployee(
+  emp: Employee
+): 'morning' | 'afternoon' | 'mid' {
   if (emp.turno === 'tarde') return 'afternoon';
+  if (emp.turno === 'intermediario') return 'mid';
   if (emp.turno === 'manha') return 'morning';
   const start = parseTimeToMinutes(emp.current6x1.start);
+  if (start >= 9 * 60 + 30 && start < 11 * 60) return 'mid';
   return start >= 11 * 60 ? 'afternoon' : 'morning';
 }
 
@@ -1170,8 +1281,8 @@ export function optimizeSchedule(params: {
     });
   }
 
-  const optimizedEmployees = employees.map(
-    (emp) => optimizedById.get(emp.id) ?? emp
+  const optimizedEmployees = enforceSetorSecondRestSpacing(
+    employees.map((emp) => optimizedById.get(emp.id) ?? emp)
   );
 
   // Passo 2: Alocar nossos PJs flexíveis automaticamente nos horários necessários

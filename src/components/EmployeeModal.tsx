@@ -193,7 +193,9 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     restDays5x2: [0, Number(rest5x2Rotating) || 2],
     restMode,
     optimizedShift5x2: undefined,
-    shiftCode: shiftCode || (turno === 'manha' ? '1' : '2'),
+    shiftCode:
+      shiftCode ||
+      (turno === 'manha' ? '1' : turno === 'intermediario' ? '3' : '2'),
     turno,
     pjNoFixedSchedule: contractType === 'PJ' ? pjNoFixedSchedule : false,
     pjAvailability: contractType === 'PJ' ? pjAvailability : undefined,
@@ -309,7 +311,9 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 onChange={(e) => {
                   const next = e.target.value as WorkTurno;
                   setTurno(next);
-                  setShiftCode(next === 'manha' ? '1' : '2');
+                  setShiftCode(
+                    next === 'manha' ? '1' : next === 'intermediario' ? '3' : '2'
+                  );
                   const shift = buildBandShift(
                     bandFromTurno(next),
                     store,
@@ -325,10 +329,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="manha">Manhã (almoço 1h20)</option>
+                <option value="intermediario">
+                  Intermediário ~10h–19h (almoço 1h20)
+                </option>
                 <option value="tarde">Tarde (almoço 1h)</option>
               </select>
               <p className="text-[10px] text-slate-500 mt-1">
                 8h24 úteis · loja {store.openTime}–{store.closeTime}
+                {turno === 'intermediario'
+                  ? ' · cobre lacunas do Atendente 1'
+                  : ''}
               </p>
             </div>
           </div>

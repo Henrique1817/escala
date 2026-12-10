@@ -90,7 +90,12 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       Number(store.closeTime.slice(0, 2)) * 60 +
       Number(store.closeTime.slice(3, 5) || 0);
     const mid = (openMin + closeMin) / 2;
-    const inferredTurno = startMin < mid - 60 ? 'manha' : 'tarde';
+    const inferredTurno =
+      startMin >= 9 * 60 + 30 && startMin < 11 * 60
+        ? 'intermediario'
+        : startMin < mid - 60
+          ? 'manha'
+          : 'tarde';
     const turno = e.turno ?? inferredTurno;
 
     const next: typeof e = {

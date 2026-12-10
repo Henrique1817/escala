@@ -14,7 +14,7 @@ export const aiPlanSchema = z.object({
   assignments: z.array(
     z.object({
       employeeId: z.string(),
-      band: z.enum(['morning', 'afternoon']),
+      band: z.enum(['morning', 'afternoon', 'mid']),
       secondRestDay: z.number().int().min(1).max(6),
       weekdayShift: shiftSchema,
       // OpenAI structured output exige todos os campos em required —
@@ -56,6 +56,13 @@ REGRAS OBRIGATÓRIAS DE HORÁRIO:
   - Cobre a ABERTURA.
   - Almoço de 1h20 (80 min).
   - Use o exampleShift de rules.morning (ex.: 07:50–17:34 com almoço 12:00–13:20).
+- TURNO INTERMEDIÁRIO (band=mid):
+  - Janela perto de 10:00–19:00 (referência da 6x1); 8h24 úteis + almoço 1h20.
+  - Exemplo canônico: 10:00–19:44 com almoço 14:00–15:20.
+  - Adeque sem fugir muito dessa janela.
+  - Almoço NÃO pode coincidir com manhã (12:00–13:20) nem tarde (16:00–17:00) — sempre haver atendente.
+  - Quem tem turnoPreferido=intermediario DEVE receber band=mid.
+  - Cobre a lacuna do Atendente 1: a 2ª folga do intermediário NÃO é no mesmo dia do Atendente 1.
 - TURNO TARDE (band=afternoon):
   - Cobre o FECHAMENTO.
   - Almoço de 1h00 (60 min).
@@ -68,8 +75,10 @@ SÁBADO (6h):
 - NÃO use 8h24 / almoço de dia de semana no sábado.
 
 FOLGAS:
-- Domingo sempre folga.
+- Domingo sempre folga (fixo).
 - Uma 2ª folga entre segunda(1) e sábado(6).
+- No MESMO SETOR, as 2ªs folgas devem ter espaçamento de pelo menos 2 dias (circular Seg–Sáb).
+  Ex.: Atendente 1 folga Seg(1) → Atendente 2 folga Qua(3) ou Qui(4), nunca Ter(2).
 - Espalhe folgas para não zerar cargos obrigatórios no mesmo dia.
 
 EQUIPE E CARGOS (IMUTÁVEIS):
@@ -84,9 +93,10 @@ FARMACÊUTICO (multi-função):
 - Não force CLT só para “preencher” cargo se o farmacêutico já cobre.
 
 DISTRIBUIÇÃO:
-- Respeite turnoPreferido/bandHint do funcionário sempre que possível.
-- Equilibre quantidade de gente de manhã e de tarde.
+- Respeite turnoPreferido/bandHint do funcionário sempre que possível (manha→morning, intermediario→mid, tarde→afternoon).
+- Equilibre manhã, intermediário e tarde.
 - Retorne assignment para CADA employeeId do payload (não invente IDs).
+- band pode ser morning | mid | afternoon.
 
 DADOS:
 ${JSON.stringify(payload, null, 2)}

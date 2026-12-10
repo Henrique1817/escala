@@ -139,9 +139,11 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                         <span>
                           {emp.turno === 'tarde'
                             ? 'Tarde'
-                            : emp.turno === 'manha'
-                              ? 'Manhã'
-                              : `Cód. ${emp.shiftCode}`}
+                            : emp.turno === 'intermediario'
+                              ? 'Intermediário'
+                              : emp.turno === 'manha'
+                                ? 'Manhã'
+                                : `Cód. ${emp.shiftCode}`}
                         </span>
                         {emp.turno && (
                           <span className="text-slate-300">·</span>
