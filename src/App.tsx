@@ -33,7 +33,11 @@ import {
   resolveSaturdayShift,
   SATURDAY_WORK_MINUTES,
 } from './engine/scheduleEngine';
-import { getDaysInMonth } from './utils/time';
+import {
+  getDaysInMonth,
+  getScheduleDays,
+  getScheduleStartDay,
+} from './utils/time';
 import { ActiveView, TopHeader } from './components/TopHeader';
 import { KpiBentoRow } from './components/KpiBentoRow';
 import { CalendarBoard } from './components/CalendarBoard';
@@ -229,7 +233,7 @@ export default function App() {
   // Calendar & Simulation State
   const [year, setYear] = useState(2026);
   const [monthIndex, setMonthIndex] = useState(11); // Dezembro de 2026
-  const [selectedDay, setSelectedDay] = useState(24);
+  const [selectedDay, setSelectedDay] = useState(16);
   const [mode, setMode] = useState<ScheduleMode>('5x2');
   const [activeScenario, setActiveScenario] =
     useState<ScenarioType>('menos_horario');
@@ -258,31 +262,35 @@ export default function App() {
   );
 
   const daysInMonth = getDaysInMonth(year, monthIndex);
-  const safeSelectedDay = Math.min(selectedDay, daysInMonth);
+  const scheduleStartDay = getScheduleStartDay(year, monthIndex);
+  const scheduleDays = useMemo(
+    () => getScheduleDays(year, monthIndex),
+    [year, monthIndex]
+  );
+  const safeSelectedDay = Math.min(
+    Math.max(selectedDay, scheduleStartDay),
+    daysInMonth
+  );
 
   const dayAnalyses = useMemo(() => {
-    const list = [];
-    for (let d = 1; d <= daysInMonth; d++) {
-      list.push(
-        analyzeDay({
-          year,
-          monthIndex,
-          day: d,
-          store,
-          setores,
-          cargos,
-          employees,
-          mode,
-          scenario: activeScenario,
-          overrides,
-        })
-      );
-    }
-    return list;
+    return scheduleDays.map((d) =>
+      analyzeDay({
+        year,
+        monthIndex,
+        day: d,
+        store,
+        setores,
+        cargos,
+        employees,
+        mode,
+        scenario: activeScenario,
+        overrides,
+      })
+    );
   }, [
     year,
     monthIndex,
-    daysInMonth,
+    scheduleDays,
     store,
     setores,
     cargos,
@@ -291,6 +299,15 @@ export default function App() {
     activeScenario,
     overrides,
   ]);
+
+  // Garante que o dia selecionado exista na escala do mês (ex.: dez começa no 16)
+  useEffect(() => {
+    if (selectedDay < scheduleStartDay) {
+      setSelectedDay(scheduleStartDay);
+    } else if (selectedDay > daysInMonth) {
+      setSelectedDay(daysInMonth);
+    }
+  }, [selectedDay, scheduleStartDay, daysInMonth]);
 
   // Persiste alocações automáticas de PJ livre → some a falta sem clicar em "Cobrir com PJ"
   useEffect(() => {
@@ -339,7 +356,7 @@ export default function App() {
   }, [dayAnalyses, overrides]);
 
   const currentDayAnalysis =
-    dayAnalyses[safeSelectedDay - 1] ?? dayAnalyses[0];
+    dayAnalyses.find((da) => da.day === safeSelectedDay) ?? dayAnalyses[0];
 
   const scenarioSummaries = useMemo(
     () =>
@@ -376,7 +393,7 @@ export default function App() {
 
   const handleToggleDayOff = (empId: string, day: number) => {
     pushHistory();
-    const targetDay = dayAnalyses[day - 1];
+    const targetDay = dayAnalyses.find((da) => da.day === day);
     const currentDaySched = targetDay?.schedules.find(
       (s) => s.employee.id === empId
     );
@@ -558,7 +575,7 @@ export default function App() {
 
       let alertsBefore = 0;
       let alertsAfter = 0;
-      for (let d = 1; d <= daysInMonth; d++) {
+      for (const d of scheduleDays) {
         alertsBefore += analyzeDay({
           year,
           monthIndex,
@@ -735,10 +752,14 @@ export default function App() {
               selectedSetorId={selectedSetorId}
               mode={mode}
               onPrevDay={() =>
-                setSelectedDay((d) => (d > 1 ? d - 1 : daysInMonth))
+                setSelectedDay((d) =>
+                  d > scheduleStartDay ? d - 1 : daysInMonth
+                )
               }
               onNextDay={() =>
-                setSelectedDay((d) => (d < daysInMonth ? d + 1 : 1))
+                setSelectedDay((d) =>
+                  d < daysInMonth ? d + 1 : scheduleStartDay
+                )
               }
               onEditEmployee={(emp) => {
                 setEditingEmployee(emp);

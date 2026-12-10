@@ -16,6 +16,7 @@ import {
   formatMinutesToTime,
   getDayOfWeek,
   getDaysInMonth,
+  getScheduleDays,
   getSundayWeekIndexInMonth,
   parseTimeToMinutes,
 } from '../utils/time';
@@ -1128,7 +1129,7 @@ export function calculateScenarioSummaries(params: {
 }): ScenarioCostSummary[] {
   const { year, monthIndex, store, setores, cargos, employees, overrides } =
     params;
-  const daysInMonth = getDaysInMonth(year, monthIndex);
+  const scheduleDays = getScheduleDays(year, monthIndex);
 
   const currentMonthlyCost6x1 = employees.reduce(
     (sum, emp) => sum + calculateEmployeeMonthlyCost(emp),
@@ -1155,7 +1156,7 @@ export function calculateScenarioSummaries(params: {
     let coveredSlots = 0;
     let totalSlots = 0;
 
-    for (let d = 1; d <= daysInMonth; d++) {
+    for (const d of scheduleDays) {
       const analysis = analyzeDay({
         year,
         monthIndex,
@@ -1253,11 +1254,11 @@ export function optimizeSchedule(params: {
     overrides,
   } = params;
 
-  const daysInMonth = getDaysInMonth(year, monthIndex);
+  const scheduleDays = getScheduleDays(year, monthIndex);
 
   // Medir alertas antes
   let alertsBefore = 0;
-  for (let d = 1; d <= daysInMonth; d++) {
+  for (const d of scheduleDays) {
     alertsBefore += analyzeDay({
       year,
       monthIndex,
@@ -1375,7 +1376,7 @@ export function optimizeSchedule(params: {
       const cargoPjs = flexPjs.filter((p) => p.cargoId === reqCargo.id);
       if (cargoPjs.length < 2) continue;
 
-      for (let d = 1; d <= daysInMonth; d++) {
+      for (const d of scheduleDays) {
         const dow = getDayOfWeek(year, monthIndex, d);
         const isHol = isTeamWideHoliday(store, d);
         if (isStoreClosedOnWeekday(dow, store) || isHol) {
@@ -1421,8 +1422,8 @@ export function optimizeSchedule(params: {
       }
     }
 
-    // 2B) Para cada dia do mês, aloca PJs disponíveis nas lacunas de cargo obrigatório ou mínimo de pessoas
-    for (let d = 1; d <= daysInMonth; d++) {
+    // 2B) Para cada dia da escala, aloca PJs disponíveis nas lacunas de cargo obrigatório ou mínimo de pessoas
+    for (const d of scheduleDays) {
       const dow = getDayOfWeek(year, monthIndex, d);
       if (isStoreClosedOnWeekday(dow, store) || isTeamWideHoliday(store, d)) {
         continue;
@@ -1518,7 +1519,7 @@ export function optimizeSchedule(params: {
   }
 
   let alertsAfter = 0;
-  for (let d = 1; d <= daysInMonth; d++) {
+  for (const d of scheduleDays) {
     alertsAfter += analyzeDay({
       year,
       monthIndex,

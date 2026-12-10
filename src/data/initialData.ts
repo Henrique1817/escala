@@ -289,8 +289,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
  */
 export const INITIAL_OVERRIDES: DayOverridesMap = (() => {
   const map: DayOverridesMap = { 'emp-7': {}, 'emp-8': {} };
-  // Dezembro/2026 começa numa terça; domingo = dayOfWeek 0 — não aloca PJ
-  for (let d = 1; d <= 31; d++) {
+  // Escala de dezembro começa no dia 16; domingo = dayOfWeek 0 — não aloca PJ
+  for (let d = 16; d <= 31; d++) {
     const dow = new Date(2026, 11, d).getDay();
     if (dow === 0) {
       map['emp-7'][d] = { isOff: true };

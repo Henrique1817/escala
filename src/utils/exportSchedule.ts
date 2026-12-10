@@ -49,11 +49,24 @@ const BAND_STYLE: Record<
   },
 };
 
-/**
- * Classifica o grupo visual pela hora de entrada.
- * Limites padrão (loja ~07:50–21:00): ≤08:00 abertura · 10:00–11:00 intermediário ·
- * ~11:30 tarde · ≥13:30 fechamento. Desloca levemente se a abertura da loja mudar.
- */
+/** Ordem e rótulos dos grupos (Henrique). */
+const CARGO_GROUP_ORDER = [
+  'Balconista',
+  'Perfumista',
+  'Atendente 2',
+  'Atendente 1',
+  'Farmacêuticos',
+] as const;
+
+const CARGO_BAR_COLOR: Record<string, string> = {
+  Balconista: '#eab64a',
+  Perfumista: '#5fd3b2',
+  'Atendente 2': '#e8832a',
+  'Atendente 1': '#eab64a',
+  Farmacêuticos: '#5fd3b2',
+  'Sem cargo': '#94a3b8',
+};
+
 function classifyVisualBandByStart(
   startHHmm: string,
   storeOpenHHmm: string
@@ -62,29 +75,54 @@ function classifyVisualBandByStart(
   const open = parseTimeToMinutes(storeOpenHHmm || '07:50');
   const openDelta = open - (7 * 60 + 50);
 
-  const aberturaMax = 8 * 60 + openDelta; // até ~08:00
-  const interMin = 10 * 60 + openDelta; // 10:00
-  const interMax = 11 * 60 + openDelta; // 11:00
-  const fechamentoMin = 13 * 60 + 30 + openDelta; // 13:30+
+  const aberturaMax = 8 * 60 + openDelta;
+  const interMin = 10 * 60 + openDelta;
+  const interMax = 11 * 60 + openDelta;
+  const fechamentoMin = 13 * 60 + 30 + openDelta;
 
   if (start <= aberturaMax) return 'abertura';
   if (start < interMin) {
-    // 08:01–09:59: ainda abertura cedo / pré-intermediário
     return start < 9 * 60 + 30 + openDelta ? 'abertura' : 'intermediario';
   }
   if (start <= interMax) return 'intermediario';
   if (start >= fechamentoMin) return 'fechamento';
-  // ~11:30 até antes de 13:30
   return 'tarde';
 }
 
-function barColorForEmployee(emp: Employee, setores: Setor[]): string {
-  const setor = setores.find((s) => s.id === emp.setorId);
-  const name = (setor?.name ?? '').toLowerCase();
-  if (name.includes('técnica') || name.includes('farmácia') || name.includes('farmacia')) {
-    return '#eab64a';
+/** Normaliza o nome do cargo dos dados para o rótulo do PDF. */
+function resolveGroupLabel(rawCargoName: string | undefined): string {
+  if (!rawCargoName || !rawCargoName.trim()) return 'Sem cargo';
+  const n = rawCargoName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  if (n.includes('balcon')) return 'Balconista';
+  if (n.includes('perfum')) return 'Perfumista';
+  if (n.includes('atendente') && (n.includes('2') || n.includes('ii'))) {
+    return 'Atendente 2';
   }
-  return '#5fd3b2';
+  if (n.includes('atendente')) return 'Atendente 1';
+  if (n.includes('farmac')) return 'Farmacêuticos';
+  return rawCargoName.trim();
+}
+
+function groupBarColor(groupLabel: string): string {
+  return CARGO_BAR_COLOR[groupLabel] ?? '#94a3b8';
+}
+
+function contractTag(emp: Employee, mode: ScheduleMode): {
+  label: string;
+  className: string;
+} {
+  if (emp.contractType === 'PJ') {
+    return { label: 'PJ', className: 'reg-pj' };
+  }
+  return {
+    label: mode === '6x1' ? '6x1' : '5x2',
+    className: 'reg-fixo',
+  };
 }
 
 function escapeHtml(value: string): string {
@@ -107,6 +145,62 @@ function downloadTextFile(content: string, filename: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function buildEmployeeDayCells(params: {
+  emp: Employee;
+  dayAnalyses: DayAnalysis[];
+  store: StoreConfig;
+  monthNum: string;
+  offDates: string[];
+  addMinutes: (min: number) => void;
+}): string {
+  const { emp, dayAnalyses, store, monthNum, offDates, addMinutes } = params;
+
+  return dayAnalyses
+    .map((da) => {
+      const sched = da.schedules.find((s) => s.employee.id === emp.id);
+      const dayStr = String(da.day).padStart(2, '0');
+      const wk = WEEKDAY_NAMES[da.dayOfWeek].slice(0, 3);
+
+      if (!sched) {
+        return `<td class="cell-empty${da.dayOfWeek === 0 ? ' cell-sun' : ''}">—</td>`;
+      }
+
+      if (sched.isOff) {
+        offDates.push(`${dayStr}/${monthNum} (${wk})`);
+        const sunClass =
+          da.dayOfWeek === 0 || da.isHoliday ? ' cell-sun' : '';
+        return `<td class="cell-off${sunClass}"><span class="badge-off">FOLGA</span></td>`;
+      }
+
+      if (sched.isPjFlexible && !sched.shift) {
+        return `<td class="cell-pj"><span class="badge-pj">PJ Flex</span></td>`;
+      }
+
+      if (sched.shift) {
+        addMinutes(
+          workedMinutesForTotals(da.dayOfWeek, da.day, store, sched)
+        );
+        if (da.dayOfWeek === 0) {
+          return `<td class="cell-sun"><span class="badge-off">FOLGA</span></td>`;
+        }
+        const band = classifyVisualBandByStart(
+          sched.shift.start,
+          da.effectiveOpenTime || store.openTime
+        );
+        const style = BAND_STYLE[band];
+        return `<td class="cell-band" style="background:${style.bg}">
+          <div class="t-shift">
+            <span class="t-in" style="color:${style.text}">${sched.shift.start || '—'}</span>
+            <span class="t-out">${sched.shift.end || '—'}</span>
+          </div>
+        </td>`;
+      }
+
+      return `<td class="cell-empty">—</td>`;
+    })
+    .join('');
+}
+
 export async function exportScheduleToPdf(params: {
   year: number;
   monthIndex: number;
@@ -124,7 +218,6 @@ export async function exportScheduleToPdf(params: {
     store,
     employees,
     cargos,
-    setores,
     dayAnalyses,
   } = params;
 
@@ -136,6 +229,7 @@ export async function exportScheduleToPdf(params: {
     mode === '6x1' ? '44h/sem' : `${store.targetWeeklyHours5x2}h/sem`;
   const satOpen = store.saturdayOpenTime ?? '08:00';
   const satClose = store.saturdayCloseTime ?? '20:00';
+  const colSpan = dayAnalyses.length + 2;
 
   const dayHeadersHtml = dayAnalyses
     .map((d) => {
@@ -149,95 +243,106 @@ export async function exportScheduleToPdf(params: {
     })
     .join('');
 
-  const employeeSummaryList: {
-    name: string;
-    cargo: string;
-    regime: string;
+  // Agrupa funcionários na ordem definida
+  type EmpRow = {
+    emp: Employee;
+    groupLabel: string;
+    barColor: string;
     offDates: string[];
     totalHours: string;
-  }[] = [];
+    orderInGroup: number;
+  };
 
-  const matrixRowsHtml = employees
-    .map((emp, rowIndex) => {
-      const cargoObj = cargos.find((c) => c.id === emp.cargoId);
-      const setorObj = setores.find((s) => s.id === emp.setorId);
-      const cargoName = cargoObj?.name || '—';
-      const setorName = setorObj?.name || '—';
-      const barColor = barColorForEmployee(emp, setores);
-      const altClass = rowIndex % 2 === 1 ? 'row-alt' : '';
+  const byGroup = new Map<string, Employee[]>();
+  for (const emp of employees) {
+    const cargoName = cargos.find((c) => c.id === emp.cargoId)?.name;
+    const label = resolveGroupLabel(cargoName);
+    const list = byGroup.get(label) ?? [];
+    list.push(emp);
+    byGroup.set(label, list);
+  }
 
-      let totalMin = 0;
+  const orderedLabels: string[] = [];
+  for (const label of CARGO_GROUP_ORDER) {
+    if (byGroup.has(label)) orderedLabels.push(label);
+  }
+  for (const label of byGroup.keys()) {
+    if (!orderedLabels.includes(label)) orderedLabels.push(label);
+  }
+
+  if (byGroup.has('Sem cargo')) {
+    console.warn(
+      '[exportScheduleToPdf] Há funcionários sem cargo — grupo "Sem cargo" incluído no final.'
+    );
+  }
+
+  const employeeSummaryList: EmpRow[] = [];
+  const matrixParts: string[] = [];
+  let globalRowIndex = 0;
+
+  for (const groupLabel of orderedLabels) {
+    const groupEmps = byGroup.get(groupLabel) ?? [];
+    if (groupEmps.length === 0) continue;
+
+    const n = groupEmps.length;
+    const m = n; // sem vaga extra cadastrada → M = N
+    const barColor = groupBarColor(groupLabel);
+    const showOrder = groupLabel !== 'Farmacêuticos';
+
+    matrixParts.push(`<tr class="group-row">
+      <td colspan="${colSpan}">
+        <div class="group-head">
+          <span class="group-dot" style="background:${barColor}"></span>
+          <span class="group-name">${escapeHtml(groupLabel)}</span>
+          <span class="group-count">${n} de ${m}</span>
+        </div>
+      </td>
+    </tr>`);
+
+    groupEmps.forEach((emp, idx) => {
       const offDates: string[] = [];
-
-      const cellsHtml = dayAnalyses
-        .map((da) => {
-          const sched = da.schedules.find((s) => s.employee.id === emp.id);
-          const dayStr = String(da.day).padStart(2, '0');
-          const wk = WEEKDAY_NAMES[da.dayOfWeek].slice(0, 3);
-
-          if (!sched) {
-            return `<td class="cell-empty${da.dayOfWeek === 0 ? ' cell-sun' : ''}">—</td>`;
-          }
-
-          if (sched.isOff) {
-            offDates.push(`${dayStr}/${monthNum} (${wk})`);
-            const sunClass =
-              da.dayOfWeek === 0 || da.isHoliday ? ' cell-sun' : '';
-            return `<td class="cell-off${sunClass}"><span class="badge-off">FOLGA</span></td>`;
-          }
-
-          if (sched.isPjFlexible && !sched.shift) {
-            return `<td class="cell-pj"><span class="badge-pj">PJ Flex</span></td>`;
-          }
-
-          if (sched.shift) {
-            totalMin += workedMinutesForTotals(
-              da.dayOfWeek,
-              da.day,
-              store,
-              sched
-            );
-            // Domingo / loja fechada: não exibe turno colorido
-            if (da.dayOfWeek === 0) {
-              return `<td class="cell-sun"><span class="badge-off">FOLGA</span></td>`;
-            }
-            const band = classifyVisualBandByStart(
-              sched.shift.start,
-              da.effectiveOpenTime || store.openTime
-            );
-            const style = BAND_STYLE[band];
-            return `<td class="cell-band" style="background:${style.bg}">
-              <div class="t-shift">
-                <span class="t-in" style="color:${style.text}">${sched.shift.start || '—'}</span>
-                <span class="t-out">${sched.shift.end || '—'}</span>
-              </div>
-            </td>`;
-          }
-
-          return `<td class="cell-empty">—</td>`;
-        })
-        .join('');
-
+      let totalMin = 0;
+      const cellsHtml = buildEmployeeDayCells({
+        emp,
+        dayAnalyses,
+        store,
+        monthNum,
+        offDates,
+        addMinutes: (min) => {
+          totalMin += min;
+        },
+      });
       const totalHoursStr = formatMinutesToColonDuration(totalMin);
+      const orderInGroup = idx + 1;
       employeeSummaryList.push({
-        name: emp.name,
-        cargo: cargoName,
-        regime: emp.contractType,
+        emp,
+        groupLabel,
+        barColor,
         offDates,
         totalHours: totalHoursStr,
+        orderInGroup,
       });
 
-      const empName = escapeHtml(emp.name || '—');
-      const meta = escapeHtml(`${cargoName} · ${setorName}`);
-      const regClass = emp.contractType === 'PJ' ? 'reg-pj' : 'reg-clt';
+      const tag = contractTag(emp, mode);
+      const isHire = !!emp.isSimulatedHire;
+      const altClass = globalRowIndex % 2 === 1 ? 'row-alt' : '';
+      globalRowIndex += 1;
+      const nameClass = isHire ? 'emp-name emp-name-hire' : 'emp-name';
+      const tagOpacity = isHire ? ' style="opacity:0.7"' : '';
+      const orderHtml = showOrder
+        ? `<span class="emp-order">${orderInGroup}</span>`
+        : '';
 
-      return `<tr class="${altClass}">
+      matrixParts.push(`<tr class="emp-data-row ${altClass}">
         <td class="col-emp">
           <div class="emp-row">
             <span class="dot" style="background:${barColor}"></span>
             <div class="emp-text">
-              <div class="emp-name">${empName} <span class="reg ${regClass}">${emp.contractType}</span></div>
-              <div class="emp-meta">${meta}</div>
+              <div class="${nameClass}">
+                ${orderHtml}
+                <span class="emp-name-text">${escapeHtml(emp.name || '—')}</span>
+                <span class="reg ${tag.className}"${tagOpacity}>${tag.label}</span>
+              </div>
             </div>
           </div>
         </td>
@@ -246,30 +351,44 @@ export async function exportScheduleToPdf(params: {
           <div class="tot-off">${offDates.length} folgas</div>
           <div class="tot-hr">${totalHoursStr}</div>
         </td>
-      </tr>`;
-    })
-    .join('');
+      </tr>`);
+    });
+  }
+
+  const matrixRowsHtml = matrixParts.join('');
 
   const offSummaryRowHtml = dayAnalyses
     .map((da) => {
       const isSpecial = da.dayOfWeek === 0 || da.isHoliday;
-      const offNames = da.schedules
-        .filter((s) => s.isOff)
-        .map((s) => s.employee.name.split(' ')[0] || s.employee.name);
+      const offPeople = da.schedules.filter((s) => s.isOff);
       const cellClass = `cell-mgr-off${isSpecial ? ' cell-mgr-sun-off' : ''}`;
-      if (offNames.length === 0) {
+      if (offPeople.length === 0) {
         return `<td class="${cellClass}"><span class="muted">—</span></td>`;
       }
-      if (isSpecial) {
-        return `<td class="${cellClass}" title="${escapeHtml(offNames.join(', '))}">
-          <div class="mgr-names-stack">${offNames
+
+      // Quando todos folgam (ou domingo/feriado), lista um nome por linha
+      const everyoneOff =
+        isSpecial ||
+        offPeople.length >= da.schedules.length ||
+        da.schedules.every((s) => s.isOff || da.dayOfWeek === 0);
+
+      if (everyoneOff || isSpecial) {
+        const names = offPeople.map(
+          (s) => s.employee.name.split(' ')[0] || s.employee.name
+        );
+        return `<td class="${cellClass}" title="${escapeHtml(names.join(', '))}">
+          <div class="mgr-names-stack">${names
             .map((n) => `<span>${escapeHtml(n)}</span>`)
             .join('')}</div>
         </td>`;
       }
-      return `<td class="${cellClass}" title="${escapeHtml(offNames.join(', '))}">
-        <span class="mgr-n">${offNames.length}</span>
-        <span class="mgr-names">${escapeHtml(offNames.join(', '))}</span>
+
+      const shortNames = offPeople.map(
+        (s) => s.employee.name.split(' ')[0] || s.employee.name
+      );
+      return `<td class="${cellClass}" title="${escapeHtml(shortNames.join(', '))}">
+        <span class="mgr-n">${offPeople.length}</span>
+        <span class="mgr-names">${escapeHtml(shortNames.join(', '))}</span>
       </td>`;
     })
     .join('');
@@ -286,19 +405,20 @@ export async function exportScheduleToPdf(params: {
 
   const employeeCardsHtml = employeeSummaryList
     .map((item) => {
+      const tag = contractTag(item.emp, mode);
       const tags =
         item.offDates.length > 0
           ? item.offDates
-              .map(
-                (d) =>
-                  `<span class="off-tag">${escapeHtml(d)}</span>`
-              )
+              .map((d) => `<span class="off-tag">${escapeHtml(d)}</span>`)
               .join('')
           : '<span class="muted">—</span>';
+      const nameClass = item.emp.isSimulatedHire
+        ? 'card-name card-name-hire'
+        : 'card-name';
       return `<div class="emp-card">
         <div class="emp-card-head">
-          <strong>${escapeHtml(item.name || '—')}</strong>
-          <span>${escapeHtml(item.cargo || '—')} (${escapeHtml(item.regime)}) · ${item.totalHours || '—'}</span>
+          <strong class="${nameClass}">${escapeHtml(item.emp.name || '—')}</strong>
+          <span>${escapeHtml(item.groupLabel)} (${tag.label}) · ${item.totalHours || '—'}</span>
         </div>
         <div class="emp-card-offs">
           <span class="offs-label">Folgas (${item.offDates.length}):</span>
@@ -314,7 +434,7 @@ export async function exportScheduleToPdf(params: {
       Dia de descanso
     </span>
     <span class="leg-item">
-      <span class="reg reg-clt">CLT</span> · Turno fixo
+      <span class="reg reg-fixo">5x2</span> · Turno fixo
     </span>
     <span class="leg-item">
       <span class="reg reg-pj">PJ</span> · Flexível
@@ -340,6 +460,10 @@ export async function exportScheduleToPdf(params: {
       Domingo / feriado
     </span>`;
 
+  const missingCargoNote = byGroup.has('Sem cargo')
+    ? `<div class="warn-note">Atenção: há funcionários no grupo "Sem cargo".</div>`
+    : '';
+
   const html = `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -351,7 +475,7 @@ export async function exportScheduleToPdf(params: {
   <style>
     @page {
       size: A3 landscape;
-      margin: 9mm 9mm 8mm 9mm;
+      margin: 7mm 9mm 6mm 9mm;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -384,6 +508,15 @@ export async function exportScheduleToPdf(params: {
     .btn-download { background: #0f2440; color: #fff; }
     .btn-print { background: #2558a8; color: #fff; }
     .hint { font-size: 11px; color: #64748b; }
+    .warn-note {
+      font-size: 10px;
+      color: #9a4312;
+      background: #fdf0e8;
+      border: 1px solid #fce8dc;
+      border-radius: 6px;
+      padding: 4px 8px;
+      margin: 0 0 6px;
+    }
     .export-root {
       width: 1600px;
       max-width: none;
@@ -399,10 +532,10 @@ export async function exportScheduleToPdf(params: {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      gap: 12px;
+      gap: 10px;
       border-bottom: 0.6mm solid #1e3a5f;
-      padding-bottom: 5px;
-      margin-bottom: 6px;
+      padding-bottom: 4px;
+      margin-bottom: 4px;
     }
     .title {
       font-size: 21pt;
@@ -410,18 +543,18 @@ export async function exportScheduleToPdf(params: {
       letter-spacing: -0.3px;
       margin: 0;
       color: #0f2440;
-      line-height: 1.15;
+      line-height: 1.12;
     }
     .subtitle {
       font-size: 8.5pt;
       color: #475569;
-      margin-top: 3px;
-      line-height: 1.35;
+      margin-top: 2px;
+      line-height: 1.3;
     }
     .legend {
       display: flex;
       flex-wrap: wrap;
-      gap: 5px 9px;
+      gap: 4px 8px;
       align-items: center;
       justify-content: flex-end;
       font-size: 8pt;
@@ -457,7 +590,7 @@ export async function exportScheduleToPdf(params: {
     }
     table.matrix th, table.matrix td {
       border: 0.18mm solid #e1e7ee;
-      padding: 2px 1px;
+      padding: 1px;
       text-align: center;
       vertical-align: middle;
       overflow: hidden;
@@ -466,16 +599,16 @@ export async function exportScheduleToPdf(params: {
       background: #f7f9fb;
       color: #1e293b;
       font-weight: 700;
-      padding: 3px 1px;
+      padding: 2px 1px;
     }
     th.th-col-emp {
-      width: 148px;
+      width: 150px;
       text-align: left !important;
-      padding-left: 6px !important;
+      padding-left: 4px !important;
       font-size: 8pt;
     }
     th.th-col-tot {
-      width: 58px;
+      width: 54px;
       font-size: 7.5pt;
     }
     th.th-sun {
@@ -507,6 +640,42 @@ export async function exportScheduleToPdf(params: {
       padding: 0.5px 3px;
       line-height: 1.2;
     }
+    tr.group-row td {
+      background: #f1f5f9 !important;
+      border-top: 0.25mm solid #cfd8e3 !important;
+      border-bottom: 0.25mm solid #cfd8e3 !important;
+      padding: 0 !important;
+      height: 6mm;
+    }
+    .group-head {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      height: 6mm;
+      padding-left: 4.2mm;
+      text-align: left;
+    }
+    .group-dot {
+      width: 1.3mm;
+      height: 4mm;
+      border-radius: 1mm;
+      flex-shrink: 0;
+    }
+    .group-name {
+      font-size: 9.5pt;
+      font-weight: 750;
+      color: #0f2440;
+      line-height: 1;
+    }
+    .group-count {
+      font-size: 7.4pt;
+      font-weight: 600;
+      color: #94a3b8;
+      line-height: 1;
+    }
+    tr.emp-data-row td {
+      height: 10.8mm;
+    }
     tr.row-alt > td { background: #fafbfd; }
     tr.row-alt > td.cell-band,
     tr.row-alt > td.cell-off,
@@ -516,31 +685,41 @@ export async function exportScheduleToPdf(params: {
     }
     .col-emp {
       text-align: left !important;
-      padding: 3px 4px !important;
+      padding: 2px 3px !important;
       background: #ffffff;
     }
     tr.row-alt .col-emp { background: #fafbfd; }
-    .emp-row { display: flex; align-items: center; gap: 5px; }
+    .emp-row { display: flex; align-items: center; gap: 4px; }
     .dot {
       width: 1.3mm;
       min-width: 1.3mm;
       align-self: stretch;
-      min-height: 14px;
+      min-height: 12px;
       border-radius: 0.6mm;
       flex-shrink: 0;
     }
     .emp-text { min-width: 0; }
     .emp-name {
+      display: flex;
+      align-items: center;
+      gap: 4px;
       font-size: 10pt;
       font-weight: 700;
       color: #111827;
-      line-height: 1.15;
+      line-height: 1.1;
+      flex-wrap: wrap;
     }
-    .emp-meta {
-      font-size: 6.6pt;
-      color: #64748b;
-      line-height: 1.2;
-      margin-top: 1px;
+    .emp-order {
+      font-size: 7.5pt;
+      font-weight: 600;
+      color: #94a3b8;
+      min-width: 10px;
+    }
+    .emp-name-text { font-weight: 700; }
+    .emp-name-hire .emp-name-text {
+      font-style: italic;
+      font-weight: 600;
+      color: #94a3b8;
     }
     .reg {
       display: inline-block;
@@ -551,7 +730,7 @@ export async function exportScheduleToPdf(params: {
       vertical-align: middle;
       line-height: 1.25;
     }
-    .reg-clt { background: #e3edfb; color: #2558a8; }
+    .reg-fixo { background: #eef1f5; color: #64748b; }
     .reg-pj { background: #f0e6fb; color: #7a3fb5; }
     .cell-off { background: #fdf1f1 !important; }
     .cell-sun { background: #f1f6fc !important; }
@@ -581,7 +760,7 @@ export async function exportScheduleToPdf(params: {
       align-items: center;
       gap: 0;
       white-space: nowrap;
-      line-height: 1.12;
+      line-height: 1.1;
     }
     .t-in {
       font-size: 8.8pt;
@@ -667,7 +846,7 @@ export async function exportScheduleToPdf(params: {
       display: flex;
       align-items: center;
       gap: 8px;
-      margin: 8px 0 5px;
+      margin: 6px 0 4px;
     }
     .section-title {
       font-size: 10pt;
@@ -692,7 +871,7 @@ export async function exportScheduleToPdf(params: {
     .emp-card {
       border: 0.25mm solid #dbe2ea;
       border-radius: 2mm;
-      padding: 2.4mm 3.2mm;
+      padding: 1.8mm 3mm;
       background: #ffffff;
       break-inside: avoid;
     }
@@ -702,12 +881,17 @@ export async function exportScheduleToPdf(params: {
       align-items: baseline;
       gap: 8px;
       font-size: 8.5pt;
-      margin-bottom: 3px;
+      margin-bottom: 2px;
     }
-    .emp-card-head strong {
+    .card-name {
       font-size: 9pt;
       font-weight: 700;
       color: #111827;
+    }
+    .card-name-hire {
+      font-style: italic;
+      font-weight: 600;
+      color: #94a3b8;
     }
     .emp-card-head span {
       color: #64748b;
@@ -755,6 +939,7 @@ export async function exportScheduleToPdf(params: {
   </div>
 
   <div class="export-root" id="export-root">
+  ${missingCargoNote}
   <div class="header">
     <div>
       <h1 class="title">Matriz de Escala &amp; Folgas — ${escapeHtml(monthName)} ${year}</h1>
@@ -772,7 +957,7 @@ export async function exportScheduleToPdf(params: {
   <table class="matrix">
     <thead>
       <tr>
-        <th class="th-col-emp">Funcionário / Cargo</th>
+        <th class="th-col-emp">Funcionário</th>
         ${dayHeadersHtml}
         <th class="th-col-tot">Resumo Mês</th>
       </tr>
@@ -846,7 +1031,6 @@ export async function exportScheduleToPdf(params: {
 }
 
 async function renderHtmlToPdfDownload(html: string, filename: string) {
-  // Largura ~ A3 landscape útil (420mm − margens) em ~112 dpi
   const RENDER_WIDTH = 1600;
   const host = document.createElement('div');
   host.style.cssText = `position:fixed;left:-14000px;top:0;width:${RENDER_WIDTH}px;background:#fff;z-index:-1;`;
@@ -867,7 +1051,6 @@ async function renderHtmlToPdfDownload(html: string, filename: string) {
   doc.write(html);
   doc.close();
 
-  // Aguarda fontes (Inter) quando possível
   await new Promise<void>((resolve) => {
     const done = () => resolve();
     iframe.onload = () => setTimeout(done, 250);
@@ -875,7 +1058,12 @@ async function renderHtmlToPdfDownload(html: string, filename: string) {
   });
   try {
     const fonts = (doc as Document & { fonts?: FontFaceSet }).fonts;
-    if (fonts?.ready) await Promise.race([fonts.ready, new Promise((r) => setTimeout(r, 1200))]);
+    if (fonts?.ready) {
+      await Promise.race([
+        fonts.ready,
+        new Promise((r) => setTimeout(r, 1200)),
+      ]);
+    }
   } catch {
     /* ignore */
   }
@@ -910,12 +1098,11 @@ async function renderHtmlToPdfDownload(html: string, filename: string) {
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
   const marginX = 9;
-  const marginTop = 9;
-  const marginBottom = 8;
+  const marginTop = 7;
+  const marginBottom = 6;
   const usableWidth = pageWidth - marginX * 2;
   const usableHeight = pageHeight - marginTop - marginBottom;
 
-  // Uma página: reduz proporcionalmente se necessário (espaços já compactos no CSS)
   let imgWidth = usableWidth;
   let imgHeight = (canvas.height * imgWidth) / canvas.width;
   if (imgHeight > usableHeight) {

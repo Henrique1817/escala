@@ -61,6 +61,26 @@ export function getDaysInMonth(year: number, monthIndex: number): number {
   return new Date(year, monthIndex + 1, 0).getDate();
 }
 
+/**
+ * Dia em que a escala do mês começa a ser gerada/exibida.
+ * Dezembro (mês 11) inicia no dia 16; demais meses começam no dia 1.
+ */
+export function getScheduleStartDay(_year: number, monthIndex: number): number {
+  return monthIndex === 11 ? 16 : 1;
+}
+
+/** Lista dos dias do mês incluídos na escala (ex.: dez → 16..31). */
+export function getScheduleDays(
+  year: number,
+  monthIndex: number
+): number[] {
+  const start = getScheduleStartDay(year, monthIndex);
+  const end = getDaysInMonth(year, monthIndex);
+  const days: number[] = [];
+  for (let d = start; d <= end; d++) days.push(d);
+  return days;
+}
+
 export function getDayOfWeek(year: number, monthIndex: number, day: number): number {
   return new Date(year, monthIndex, day).getDay();
 }

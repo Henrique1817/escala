@@ -25,6 +25,7 @@ import {
   formatMinutesToColonDuration,
   formatMinutesToDuration,
   getDayOfWeek,
+  getScheduleStartDay,
 } from '../utils/time';
 import { CoverageChart } from './CoverageChart';
 import { CustomSelect } from './CustomSelect';
@@ -72,9 +73,13 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
   onAssignPjShift,
   onQuickCoverPj,
 }) => {
-  const firstDayOffset = getDayOfWeek(year, monthIndex, 1);
+  const scheduleStartDay = getScheduleStartDay(year, monthIndex);
+  const firstDayOffset = getDayOfWeek(year, monthIndex, scheduleStartDay);
   const selectedAnalysis =
-    dayAnalyses[selectedDay - 1] ?? dayAnalyses[0];
+    dayAnalyses.find((da) => da.day === selectedDay) ?? dayAnalyses[0];
+  const firstScheduleDay = dayAnalyses[0]?.day ?? scheduleStartDay;
+  const lastScheduleDay =
+    dayAnalyses[dayAnalyses.length - 1]?.day ?? scheduleStartDay;
 
   const focusedEmployee =
     selectedEmployeeId !== 'all'
@@ -396,7 +401,9 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                 <button
                   onClick={() =>
                     onSelectDay(
-                      selectedDay > 1 ? selectedDay - 1 : dayAnalyses.length
+                      selectedDay > firstScheduleDay
+                        ? selectedDay - 1
+                        : lastScheduleDay
                     )
                   }
                   className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600"
@@ -406,7 +413,9 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                 <button
                   onClick={() =>
                     onSelectDay(
-                      selectedDay < dayAnalyses.length ? selectedDay + 1 : 1
+                      selectedDay < lastScheduleDay
+                        ? selectedDay + 1
+                        : firstScheduleDay
                     )
                   }
                   className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600"
