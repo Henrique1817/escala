@@ -17,7 +17,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   const [openTime, setOpenTime] = useState(store.openTime);
   const [closeTime, setCloseTime] = useState(store.closeTime);
   const [saturdayOpenTime, setSaturdayOpenTime] = useState(
-    store.saturdayOpenTime ?? '09:00'
+    store.saturdayOpenTime ?? '08:00'
   );
   const [saturdayCloseTime, setSaturdayCloseTime] = useState(
     store.saturdayCloseTime ?? '20:00'

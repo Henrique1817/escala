@@ -60,10 +60,21 @@ REGRAS OBRIGATÓRIAS DE HORÁRIO:
   - Use o exampleShift de rules.afternoon (ex.: 11:36–21:00 com almoço 16:00–17:00).
 - weekdayShift DEVE bater com esses minutos úteis e duração de almoço do turno.
 
+SÁBADO (6h):
+- No sábado a jornada é exatamente 6 horas, sem almoço.
+- Manhã típica: 08:00–14:00 · Tarde típica: 14:00–20:00.
+- NÃO use 8h24 / almoço de dia de semana no sábado.
+
 FOLGAS:
 - Domingo sempre folga.
 - Uma 2ª folga entre segunda(1) e sábado(6).
 - Espalhe folgas para não zerar cargos obrigatórios no mesmo dia.
+
+EQUIPE E CARGOS (IMUTÁVEIS):
+- NÃO altere cargo, setor, nome ou contrato de ninguém.
+- NÃO invente funcionários, NÃO remova ninguém, NÃO reutilize IDs antigos fora da lista.
+- Retorne assignment SOMENTE para os employeeId do payload (um por pessoa da lista).
+- Sua saída muda apenas: band, secondRestDay e horários (weekdayShift/saturdayShift).
 
 FARMACÊUTICO (multi-função):
 - Farmacêutico no turno cobre VÁRIOS cargos ao mesmo tempo (balcão, atendente 1/2, caixa e demais essenciais).
@@ -73,7 +84,7 @@ FARMACÊUTICO (multi-função):
 DISTRIBUIÇÃO:
 - Respeite turnoPreferido/bandHint do funcionário sempre que possível.
 - Equilibre quantidade de gente de manhã e de tarde.
-- Retorne assignment para CADA employeeId (não invente IDs).
+- Retorne assignment para CADA employeeId do payload (não invente IDs).
 
 DADOS:
 ${JSON.stringify(payload, null, 2)}

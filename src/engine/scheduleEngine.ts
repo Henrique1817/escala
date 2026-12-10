@@ -83,11 +83,67 @@ export function isEmployeePresentOnDay(s: DayEmployeeSchedule): boolean {
   return !s.isOff && (!s.isPjFlexible || s.shift !== null);
 }
 
+/** Sábado/feriado: jornada de 6h sem almoço (manhã 08–14 · tarde 14–20). */
+export const SATURDAY_WORK_MINUTES = 6 * 60;
+
+export function buildSaturdayBandShift(
+  band: 'morning' | 'afternoon',
+  store: StoreConfig
+): ShiftWindow {
+  const open = parseTimeToMinutes(store.saturdayOpenTime ?? '08:00');
+  const close = parseTimeToMinutes(store.saturdayCloseTime ?? '20:00');
+  const span = Math.min(SATURDAY_WORK_MINUTES, Math.max(60, close - open));
+
+  if (band === 'morning') {
+    const start = open;
+    const end = Math.min(close, start + span);
+    return {
+      start: formatMinutesToTime(start),
+      lunchStart: '',
+      lunchEnd: '',
+      end: formatMinutesToTime(end),
+    };
+  }
+
+  const end = close;
+  const start = Math.max(open, end - span);
+  return {
+    start: formatMinutesToTime(start),
+    lunchStart: '',
+    lunchEnd: '',
+    end: formatMinutesToTime(end),
+  };
+}
+
+function saturdayBandForEmployee(emp: Employee): 'morning' | 'afternoon' {
+  if (emp.turno === 'tarde') return 'afternoon';
+  if (emp.turno === 'manha') return 'morning';
+  const start = parseTimeToMinutes(emp.current6x1.start);
+  return start >= 11 * 60 ? 'afternoon' : 'morning';
+}
+
+/** Turno de sábado do funcionário (cadastrado ou padrão 6h do turno). */
+export function resolveSaturdayShift(
+  emp: Employee,
+  store: StoreConfig
+): ShiftWindow {
+  const sat = emp.current6x1.saturday;
+  if (sat?.start && sat?.end) {
+    return {
+      start: sat.start,
+      lunchStart: sat.lunchStart || '',
+      lunchEnd: sat.lunchEnd || '',
+      end: sat.end,
+    };
+  }
+  return buildSaturdayBandShift(saturdayBandForEmployee(emp), store);
+}
+
 function resolveBaseShift(
   emp: Employee,
   mode: ScheduleMode,
   store: StoreConfig,
-  dayOfWeek: number,
+  _dayOfWeek: number,
   isSatOrHoliday: boolean,
   openMin: number,
   closeMin: number,
@@ -96,29 +152,30 @@ function resolveBaseShift(
   let shift: ShiftWindow;
   if (customShift) {
     shift = { ...customShift };
+  } else if (isSatOrHoliday) {
+    // 6x1 e 5x2: sábado/feriado usa o bloco de 6h (não o horário da semana)
+    shift = resolveSaturdayShift(emp, store);
   } else if (mode === '6x1') {
-    const satShift = emp.current6x1.saturday;
-    if (dayOfWeek === 6 && satShift) {
-      shift = { ...satShift };
-    } else {
-      shift = {
-        start: emp.current6x1.start,
-        lunchStart: emp.current6x1.lunchStart,
-        lunchEnd: emp.current6x1.lunchEnd,
-        end: emp.current6x1.end,
-      };
-    }
+    shift = {
+      start: emp.current6x1.start,
+      lunchStart: emp.current6x1.lunchStart,
+      lunchEnd: emp.current6x1.lunchEnd,
+      end: emp.current6x1.end,
+    };
   } else {
     shift = convert6x1To5x2Shift(emp, store);
   }
 
   if (!customShift && isSatOrHoliday) {
+    // Só encaixa na janela da loja — sem esticar para 8h24 da semana
     const sM = Math.max(openMin, parseTimeToMinutes(shift.start));
     const eM = Math.min(closeMin, parseTimeToMinutes(shift.end));
     if (eM > sM) {
       shift = {
         ...shift,
         start: formatMinutesToTime(sM),
+        lunchStart: '',
+        lunchEnd: '',
         end: formatMinutesToTime(eM),
       };
     }

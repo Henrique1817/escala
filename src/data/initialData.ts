@@ -11,7 +11,7 @@ export const INITIAL_STORE: StoreConfig = {
   name: 'Farma&cia - Bela Vista',
   openTime: '07:50',
   closeTime: '21:00',
-  saturdayOpenTime: '09:00',
+  saturdayOpenTime: '08:00',
   saturdayCloseTime: '20:00',
   minPeople: 3,
   targetWeeklyHours5x2: 42,

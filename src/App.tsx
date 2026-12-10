@@ -26,10 +26,12 @@ import {
   calculateScenarioSummaries,
   defaultPjCanCoverCargoIds,
   getMultiCoverCargoIds,
-  getRequiredDailyMin,
+  getWorkedMinutes,
   isFarmaceuticoEmployee,
   normalizeRestDays5x2,
   optimizeSchedule,
+  resolveSaturdayShift,
+  SATURDAY_WORK_MINUTES,
 } from './engine/scheduleEngine';
 import { getDaysInMonth } from './utils/time';
 import { ActiveView, TopHeader } from './components/TopHeader';
@@ -62,75 +64,22 @@ interface AppSnapshot {
 }
 
 function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
-  let cargos = [...snapshot.cargos];
-  let employees = [...snapshot.employees];
-
-  if (!cargos.some((c) => /atendente/i.test(c.name))) {
-    cargos.push({
-      id: 'cargo-atendente',
-      setorId:
-        cargos.find((c) => /balconista/i.test(c.name))?.setorId ??
-        snapshot.setores.find((s) => /atendimento/i.test(s.name))?.id ??
-        snapshot.setores[0]?.id ??
-        'setor-atendimento',
-      name: 'Atendente 1',
-      color: '#F59E0B',
-      requiredWhileOpen: true,
-      minPerHour: 1,
-      requiredDailyMin: 1,
-    });
-  }
-
-  // Atendente único → Atendente 1; cria Atendente 2 se ainda não existir
-  const plainAtendente = cargos.find(
-    (c) => /^atendente$/i.test(c.name.trim())
-  );
-  if (plainAtendente) {
-    cargos = cargos.map((c) =>
-      c.id === plainAtendente.id ? { ...c, name: 'Atendente 1' } : c
-    );
-  }
-  if (
-    cargos.some((c) => /atendente/i.test(c.name)) &&
-    !cargos.some((c) => /atendente\s*2/i.test(c.name))
-  ) {
-    const template =
-      cargos.find((c) => /atendente\s*1/i.test(c.name)) ??
-      cargos.find((c) => /atendente/i.test(c.name));
-    if (template) {
-      cargos.push({
-        ...template,
-        id: 'cargo-atendente-2',
-        name: 'Atendente 2',
-        color: '#D97706',
-      });
-    }
-  }
-
-  cargos = cargos.map((c) => {
-    const essential =
-      getRequiredDailyMin(c) > 0 ||
-      /(balconista|atendente|farmac)/i.test(c.name);
-    if (!essential) return c;
-    return {
-      ...c,
-      requiredWhileOpen: true,
-      minPerHour: Math.max(1, c.minPerHour || 0),
-      requiredDailyMin: Math.max(1, c.requiredDailyMin ?? 1),
-    };
-  });
-
-  // Nunca realoca cargo/setor automaticamente — profissão é do usuário.
-
+  // Cargos e lista de funcionários: só o que já está salvo — sem recriar demo/antigos
+  const cargos = snapshot.cargos;
   const store = {
     ...snapshot.store,
-    openTime: snapshot.store.openTime === '08:00' ? '07:50' : snapshot.store.openTime,
+    openTime:
+      snapshot.store.openTime === '08:00' ? '07:50' : snapshot.store.openTime,
+    // Sábado da farmácia: 08:00–20:00 (dois turnos de 6h)
+    saturdayOpenTime:
+      snapshot.store.saturdayOpenTime === '09:00'
+        ? '08:00'
+        : snapshot.store.saturdayOpenTime ?? '08:00',
+    saturdayCloseTime: snapshot.store.saturdayCloseTime ?? '20:00',
     closedWeekdays: snapshot.store.closedWeekdays ?? [0],
   };
 
-  // Domingo fixo + 2ª folga Mon–Sáb; loja fechada domingo
-  // PJ sem lista de cobertura → cobre cargos essenciais (multi-função)
-  employees = employees.map((e) => {
+  const employees = snapshot.employees.map((e) => {
     const start = e.current6x1?.start ?? store.openTime;
     const startMin =
       Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5) || 0);
@@ -142,15 +91,35 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       Number(store.closeTime.slice(3, 5) || 0);
     const mid = (openMin + closeMin) / 2;
     const inferredTurno = startMin < mid - 60 ? 'manha' : 'tarde';
+    const turno = e.turno ?? inferredTurno;
 
     const next: typeof e = {
       ...e,
+      // Nunca altera cargo/setor/nome
+      id: e.id,
+      name: e.name,
+      cargoId: e.cargoId,
+      setorId: e.setorId,
       restDays5x2: normalizeRestDays5x2(e.restDays5x2),
       restMode: e.restMode ?? 'rotativa',
-      turno: e.turno ?? inferredTurno,
-      // Limpa turno 5x2 “otimizado” antigo que espremia horários
-      optimizedShift5x2: undefined,
+      turno,
     };
+
+    // Garante sábado de 6h no cadastro (sem sobrescrever se já estiver correto)
+    if (!(e.contractType === 'PJ' && e.pjNoFixedSchedule)) {
+      const sat = e.current6x1?.saturday;
+      const satOk =
+        sat?.start &&
+        sat?.end &&
+        getWorkedMinutes(sat) === SATURDAY_WORK_MINUTES;
+      next.current6x1 = {
+        ...e.current6x1,
+        saturday: satOk
+          ? sat
+          : resolveSaturdayShift({ ...e, turno }, store),
+      };
+    }
+
     // Farmacêutico sempre cobre todos os cargos essenciais no mesmo turno
     if (isFarmaceuticoEmployee(e, cargos)) {
       next.pjCanCoverCargoIds = getMultiCoverCargoIds(e, cargos);
@@ -163,29 +132,12 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     return next;
   });
 
-  // Remove overrides que cancelavam a 2ª folga (cobertura automática antiga)
-  const empById = Object.fromEntries(employees.map((e) => [e.id, e]));
+  // Mantém só overrides de quem ainda existe na equipe (não traz funcionários antigos)
+  const alive = new Set(employees.map((e) => e.id));
   const overrides: DayOverridesMap = {};
   for (const [empId, days] of Object.entries(snapshot.overrides || {})) {
-    const emp = empById[empId];
-    const isFlexPj = emp?.contractType === 'PJ' && emp?.pjNoFixedSchedule;
-    const cleaned: Record<number, (typeof days)[number]> = {};
-    for (const [dayStr, ov] of Object.entries(days)) {
-      if (ov.coversCargoId || ov.autoGenerated) continue;
-      // CLT: não manter turno forçado que apagava folga da semana
-      if (!isFlexPj && ov.isOff === false && ov.customShift) continue;
-      cleaned[Number(dayStr)] = ov;
-    }
-    if (Object.keys(cleaned).length > 0) overrides[empId] = cleaned;
-  }
-
-  // Garante alocação base dos farmacêuticos PJ (sem trabalhar no domingo)
-  for (const emp of employees) {
-    if (!(emp.contractType === 'PJ' && emp.pjNoFixedSchedule)) continue;
-    if (overrides[emp.id] && Object.keys(overrides[emp.id]).length > 0) continue;
-    if (INITIAL_OVERRIDES[emp.id]) {
-      overrides[emp.id] = { ...INITIAL_OVERRIDES[emp.id] };
-    }
+    if (!alive.has(empId)) continue;
+    overrides[empId] = days;
   }
 
   return { ...snapshot, store, cargos, employees, overrides };
@@ -530,6 +482,22 @@ export default function App() {
     setOptimizing(true);
     setOptimizationBanner('IA calculando turnos de 42h e melhores folgas…');
 
+    const lockIdentity = (next: Employee, base: Employee): Employee => ({
+      ...next,
+      id: base.id,
+      name: base.name,
+      cargoId: base.cargoId,
+      setorId: base.setorId,
+      contractType: base.contractType,
+      salary: base.salary,
+      cltChargesPct: base.cltChargesPct,
+      pjCanCoverCargoIds: base.pjCanCoverCargoIds,
+      pjNoFixedSchedule: base.pjNoFixedSchedule,
+      pjAvailability: base.pjAvailability,
+      pjHourlyRate: base.pjHourlyRate,
+      allowOvertime: base.allowOvertime,
+    });
+
     try {
       const payload = buildAiSchedulePromptPayload({
         year,
@@ -551,45 +519,49 @@ export default function App() {
       }
 
       const plan = data as AiSchedulePlan;
-      const withAiHours = applyAiSchedulePlan(employees, plan, store);
+      // Só turnos/folgas da equipe atual — não troca cargos nem traz gente antiga
+      const withAiHours = applyAiSchedulePlan(employees, plan, store).map(
+        (emp, i) => lockIdentity(emp, employees[i])
+      );
 
-      const result = optimizeSchedule({
-        year,
-        monthIndex,
-        store,
-        setores,
-        cargos,
-        employees: withAiHours,
-        mode: '5x2',
-        scenario: activeScenario,
-        overrides,
-      });
+      let alertsBefore = 0;
+      let alertsAfter = 0;
+      for (let d = 1; d <= daysInMonth; d++) {
+        alertsBefore += analyzeDay({
+          year,
+          monthIndex,
+          day: d,
+          store,
+          setores,
+          cargos,
+          employees,
+          mode: '5x2',
+          scenario: activeScenario,
+          overrides,
+        }).alertCount;
+        alertsAfter += analyzeDay({
+          year,
+          monthIndex,
+          day: d,
+          store,
+          setores,
+          cargos,
+          employees: withAiHours,
+          mode: '5x2',
+          scenario: activeScenario,
+          overrides,
+        }).alertCount;
+      }
 
-      // Mantém turnos/folgas da IA; usa o otimizador só para reforçar PJs/cobertura
-      const merged = result.employees.map((emp) => {
-        const ai = withAiHours.find((e) => e.id === emp.id);
-        if (!ai) return emp;
-        if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) return emp;
-        return {
-          ...emp,
-          turno: ai.turno,
-          restDays5x2: ai.restDays5x2,
-          restMode: ai.restMode,
-          current6x1: ai.current6x1,
-          optimizedShift5x2: ai.optimizedShift5x2,
-          shiftCode: ai.shiftCode,
-        };
-      });
-
-      setEmployees(merged);
-      setOverrides(result.overrides);
+      setEmployees(withAiHours);
+      // Overrides e cargos intactos
       setOptimizationBanner(
-        `IA: 42h/sem + folgas definidas. ${plan.rationale} · Alertas: ${result.alertsBefore} → ${result.alertsAfter}.`
+        `IA: 42h/sem + folgas (cargos/equipe intactos). ${plan.rationale} · Alertas: ${alertsBefore} → ${alertsAfter}.`
       );
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Não foi possível usar a IA';
-      // Fallback heurístico local
+      // Fallback: só redistribui folgas da equipe atual — sem trocar cargo nem overrides da loja
       const result = optimizeSchedule({
         year,
         monthIndex,
@@ -601,10 +573,26 @@ export default function App() {
         scenario: activeScenario,
         overrides,
       });
-      setEmployees(result.employees);
-      setOverrides(result.overrides);
+      const locked = employees.map((base) => {
+        const opt = result.employees.find((e) => e.id === base.id);
+        if (!opt) return base;
+        if (base.contractType === 'PJ' && base.pjNoFixedSchedule) return base;
+        return lockIdentity(
+          {
+            ...base,
+            restDays5x2: opt.restDays5x2,
+            restMode: opt.restMode,
+            current6x1: {
+              ...base.current6x1,
+              restDayOfWeek: opt.current6x1.restDayOfWeek,
+            },
+          },
+          base
+        );
+      });
+      setEmployees(locked);
       setOptimizationBanner(
-        `IA indisponível (${message}). Usei otimização local de folgas. Confira OPENAI_API_KEY no .env / Vercel.`
+        `IA indisponível (${message}). Ajustei só folgas locais (sem mudar cargos). Confira OPENAI_API_KEY no .env / Vercel.`
       );
     } finally {
       setOptimizing(false);
