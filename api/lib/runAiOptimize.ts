@@ -17,7 +17,9 @@ export const aiPlanSchema = z.object({
       band: z.enum(['morning', 'afternoon']),
       secondRestDay: z.number().int().min(1).max(6),
       weekdayShift: shiftSchema,
-      saturdayShift: shiftSchema.optional(),
+      // OpenAI structured output exige todos os campos em required —
+      // sábado de 6h é aplicado no app a partir do band, não deste campo.
+      saturdayShift: shiftSchema,
     })
   ),
 });
