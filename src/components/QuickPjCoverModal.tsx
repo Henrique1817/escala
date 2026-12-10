@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { X, UserPlus } from 'lucide-react';
 import { Cargo, Employee, Setor, ShiftWindow } from '../types/schedule';
-import { defaultPjCanCoverCargoIds } from '../engine/scheduleEngine';
+import {
+  defaultPjCanCoverCargoIds,
+  employeeCanCoverCargo,
+} from '../engine/scheduleEngine';
 import { formatMinutesToTime } from '../utils/time';
 
 export interface QuickPjCoverRequest {
@@ -46,8 +49,7 @@ export const QuickPjCoverModal: React.FC<QuickPjCoverModalProps> = ({
     pjEmployees.find((e) => e.cargoId === request.cargoId) ??
     pjEmployees.find(
       (e) =>
-        request.cargoId &&
-        (e.pjCanCoverCargoIds ?? []).includes(request.cargoId)
+        request.cargoId && employeeCanCoverCargo(e, request.cargoId, cargos)
     );
 
   const defaultCargoId = request.cargoId ?? cargos[0]?.id ?? '';

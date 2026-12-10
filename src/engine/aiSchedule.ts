@@ -211,6 +211,7 @@ export function buildAiSchedulePromptPayload(params: {
         'Respeite o campo turno preferido do funcionário quando existir; só mude se for necessário para cobertura.',
         'Defina a melhor 2ª folga (seg–sáb), espalhando por cargo.',
         'Domingo é sempre folga.',
+        'REGRA CRÍTICA: farmacêutico no turno cobre vários cargos ao mesmo tempo (balconista, atendente 1/2, caixa e demais essenciais). Com farmacêutico presente, não trate falta desses cargos como lacuna crítica — priorize manter farmacêutico na loja o dia todo (exceto domingo).',
       ],
     },
     month: { year, monthIndex },

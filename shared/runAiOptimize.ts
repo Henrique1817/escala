@@ -65,6 +65,11 @@ FOLGAS:
 - Uma 2ª folga entre segunda(1) e sábado(6).
 - Espalhe folgas para não zerar cargos obrigatórios no mesmo dia.
 
+FARMACÊUTICO (multi-função):
+- Farmacêutico no turno cobre VÁRIOS cargos ao mesmo tempo (balcão, atendente 1/2, caixa e demais essenciais).
+- Com farmacêutico presente, falta desses cargos NÃO é lacuna crítica — priorize manter farmacêutico na loja o dia inteiro (exceto domingo).
+- Não force CLT só para “preencher” cargo se o farmacêutico já cobre.
+
 DISTRIBUIÇÃO:
 - Respeite turnoPreferido/bandHint do funcionário sempre que possível.
 - Equilibre quantidade de gente de manhã e de tarde.

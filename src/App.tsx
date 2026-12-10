@@ -25,7 +25,9 @@ import {
   analyzeDay,
   calculateScenarioSummaries,
   defaultPjCanCoverCargoIds,
+  getMultiCoverCargoIds,
   getRequiredDailyMin,
+  isFarmaceuticoEmployee,
   normalizeRestDays5x2,
   optimizeSchedule,
 } from './engine/scheduleEngine';
@@ -149,7 +151,10 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       // Limpa turno 5x2 “otimizado” antigo que espremia horários
       optimizedShift5x2: undefined,
     };
-    if (
+    // Farmacêutico sempre cobre todos os cargos essenciais no mesmo turno
+    if (isFarmaceuticoEmployee(e, cargos)) {
+      next.pjCanCoverCargoIds = getMultiCoverCargoIds(e, cargos);
+    } else if (
       e.contractType === 'PJ' &&
       (e.pjCanCoverCargoIds === undefined || e.pjCanCoverCargoIds === null)
     ) {

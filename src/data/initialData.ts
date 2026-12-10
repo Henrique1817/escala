@@ -247,6 +247,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       'cargo-balconista',
       'cargo-atendente',
       'cargo-atendente-2',
+      'cargo-caixa',
     ],
     allowOvertime: false,
   },
@@ -277,13 +278,14 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       'cargo-balconista',
       'cargo-atendente',
       'cargo-atendente-2',
+      'cargo-caixa',
     ],
     allowOvertime: false,
   },
 ];
 
 /**
- * Alocação inicial dos 2 farmacêuticos PJ cobrindo 100% do horário da loja (08:00–21:00)
+ * Alocação inicial dos 2 farmacêuticos PJ cobrindo 100% do horário da loja (07:50–21:00)
  */
 export const INITIAL_OVERRIDES: DayOverridesMap = (() => {
   const map: DayOverridesMap = { 'emp-7': {}, 'emp-8': {} };
@@ -298,7 +300,7 @@ export const INITIAL_OVERRIDES: DayOverridesMap = (() => {
     map['emp-7'][d] = {
       isOff: false,
       customShift: {
-        start: '08:00',
+        start: '07:50',
         lunchStart: '',
         lunchEnd: '',
         end: '14:30',

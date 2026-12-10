@@ -148,27 +148,6 @@ function buildPjCoverShift(
   };
 }
 
-/** PJ pode cobrir o cargo principal ou qualquer um em pjCanCoverCargoIds. */
-export function pjCanCoverCargo(emp: Employee, cargoId: string): boolean {
-  if (emp.contractType !== 'PJ') return false;
-  if (emp.cargoId === cargoId) return true;
-  return (emp.pjCanCoverCargoIds ?? []).includes(cargoId);
-}
-
-function countsForCargo(s: DayEmployeeSchedule, cargoId: string): boolean {
-  if (s.cargo.id === cargoId || s.coversCargoId === cargoId) return true;
-  // PJ presente no turno também conta para funções extras que pode cobrir
-  if (
-    s.employee.contractType === 'PJ' &&
-    !s.isOff &&
-    s.shift &&
-    pjCanCoverCargo(s.employee, cargoId)
-  ) {
-    return true;
-  }
-  return false;
-}
-
 /** Cargos essenciais (mínimo diário / obrigatório enquanto aberto). */
 export function getEssentialCargoIds(cargos: Cargo[]): string[] {
   return cargos
@@ -176,13 +155,77 @@ export function getEssentialCargoIds(cargos: Cargo[]): string[] {
     .map((c) => c.id);
 }
 
-/** Default: PJ cobre todos os cargos essenciais além do próprio. */
+export function isFarmaceuticoEmployee(
+  emp: Pick<Employee, 'cargoId'>,
+  cargos: Cargo[]
+): boolean {
+  const cargo = cargos.find((c) => c.id === emp.cargoId);
+  return /farmac/i.test(cargo?.name ?? '') || /farma/i.test(emp.cargoId);
+}
+
+/**
+ * Funções extras que a pessoa cobre no mesmo turno.
+ * Regra da farmácia: farmacêutico cobre todos os cargos essenciais
+ * (balconista, atendente 1/2, caixa, etc.) além do próprio.
+ */
+export function getMultiCoverCargoIds(
+  emp: Pick<Employee, 'cargoId' | 'contractType' | 'pjCanCoverCargoIds'>,
+  cargos: Cargo[]
+): string[] {
+  const essential = getEssentialCargoIds(cargos).filter(
+    (id) => id !== emp.cargoId
+  );
+  if (isFarmaceuticoEmployee(emp, cargos)) {
+    return essential;
+  }
+  if (emp.contractType === 'PJ') {
+    if (emp.pjCanCoverCargoIds && emp.pjCanCoverCargoIds.length > 0) {
+      return emp.pjCanCoverCargoIds.filter((id) => id !== emp.cargoId);
+    }
+    return essential;
+  }
+  return (emp.pjCanCoverCargoIds ?? []).filter((id) => id !== emp.cargoId);
+}
+
+/** @deprecated use getMultiCoverCargoIds — mantido para UI PJ */
 export function defaultPjCanCoverCargoIds(
   emp: Pick<Employee, 'cargoId' | 'contractType'>,
   cargos: Cargo[]
 ): string[] {
-  if (emp.contractType !== 'PJ') return [];
-  return getEssentialCargoIds(cargos).filter((id) => id !== emp.cargoId);
+  return getMultiCoverCargoIds(emp, cargos);
+}
+
+export function employeeCanCoverCargo(
+  emp: Employee,
+  cargoId: string,
+  cargos: Cargo[]
+): boolean {
+  if (emp.cargoId === cargoId) return true;
+  return getMultiCoverCargoIds(emp, cargos).includes(cargoId);
+}
+
+/** Compat: PJ cobre cargo principal ou lista / farmacêutico multi-função. */
+export function pjCanCoverCargo(emp: Employee, cargoId: string): boolean {
+  if (emp.cargoId === cargoId) return true;
+  return (emp.pjCanCoverCargoIds ?? []).includes(cargoId);
+}
+
+function countsForCargo(
+  s: DayEmployeeSchedule,
+  cargoId: string,
+  allCargos?: Cargo[]
+): boolean {
+  if (s.cargo.id === cargoId || s.coversCargoId === cargoId) return true;
+  if (s.isOff || !s.shift) return false;
+  // Farmacêutico (e PJ com lista) conta para outras funções no mesmo turno
+  if (allCargos && allCargos.length > 0) {
+    return employeeCanCoverCargo(s.employee, cargoId, allCargos);
+  }
+  // Fallback sem lista de cargos: PJ com pjCanCoverCargoIds
+  if (s.employee.contractType === 'PJ') {
+    return pjCanCoverCargo(s.employee, cargoId);
+  }
+  return false;
 }
 
 /**
@@ -231,7 +274,7 @@ function autoCoverGapsWithFreePjs(params: {
   const cargoCoverageAt = (cargoId: string, m: number) =>
     next.filter(
       (s) =>
-        countsForCargo(s, cargoId) &&
+        countsForCargo(s, cargoId, cargos) &&
         isEmployeePresentOnDay(s) &&
         s.shift &&
         isEmployeeWorkingAtMinute(s.shift, m)
@@ -263,7 +306,7 @@ function autoCoverGapsWithFreePjs(params: {
       (s) =>
         !used.has(s.employee.id) &&
         isFreeFlexiblePj(s) &&
-        pjCanCoverCargo(s.employee, cargoId)
+        employeeCanCoverCargo(s.employee, cargoId, cargos)
     );
   };
 
@@ -706,12 +749,10 @@ export function analyzeDay(params: {
           byCargoAtM[s.coversCargoId] =
             (byCargoAtM[s.coversCargoId] || 0) + 1;
         }
-        // PJ pode contar em várias funções no mesmo turno
-        if (s.employee.contractType === 'PJ') {
-          for (const extra of s.employee.pjCanCoverCargoIds ?? []) {
-            if (extra === s.cargo.id || extra === s.coversCargoId) continue;
-            byCargoAtM[extra] = (byCargoAtM[extra] || 0) + 1;
-          }
+        // Farmacêutico / multi-função: conta em várias funções no mesmo turno
+        for (const extra of getMultiCoverCargoIds(s.employee, cargos)) {
+          if (extra === s.cargo.id || extra === s.coversCargoId) continue;
+          byCargoAtM[extra] = (byCargoAtM[extra] || 0) + 1;
         }
       }
     }
@@ -731,7 +772,8 @@ export function analyzeDay(params: {
       if (count < need) {
         // Almoço do próprio cargo (ou de quem está cobrindo) → alerta de almoço, não "loja sem cargo"
         const someoneAtLunch = schedules.some((s) => {
-          if (!countsForCargo(s, c.id) || s.isOff || !s.shift) return false;
+          if (!countsForCargo(s, c.id, cargos) || s.isOff || !s.shift)
+            return false;
           if (!s.shift.lunchStart || !s.shift.lunchEnd) return false;
           const ls = parseTimeToMinutes(s.shift.lunchStart);
           const le = parseTimeToMinutes(s.shift.lunchEnd);
@@ -753,7 +795,7 @@ export function analyzeDay(params: {
     const min = getRequiredDailyMin(c);
     if (min <= 0) continue;
     const present = schedules.filter(
-      (s) => countsForCargo(s, c.id) && isEmployeePresentOnDay(s)
+      (s) => countsForCargo(s, c.id, cargos) && isEmployeePresentOnDay(s)
     ).length;
     if (present < min) {
       if (!criticalGapsMap[c.id]) criticalGapsMap[c.id] = [];
