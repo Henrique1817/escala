@@ -1,7 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { runAiOptimize } from '../shared/runAiOptimize';
+// Dentro de api/ para o bundle da Vercel incluir o módulo (ESM exige .js)
+import { runAiOptimize } from './lib/runAiOptimize.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
   if (req.method === 'OPTIONS') {
     res.status(200).end();
     return;
@@ -19,7 +22,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     console.error('optimize-schedule error', err);
     const message =
       err instanceof Error ? err.message : 'Falha ao otimizar com IA';
-    const status = message.includes('OPENAI_API_KEY') ? 500 : 500;
-    res.status(status).json({ error: message });
+    res.status(500).json({ error: message });
   }
 }

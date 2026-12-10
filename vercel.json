@@ -1,3 +1,8 @@
 {
+  "functions": {
+    "api/optimize-schedule.ts": {
+      "includeFiles": "api/lib/**"
+    }
+  },
   "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
 }

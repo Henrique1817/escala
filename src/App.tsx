@@ -513,9 +513,19 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ payload }),
       });
-      const data = await response.json();
+      const raw = await response.text();
+      let data: { error?: string } & Partial<AiSchedulePlan>;
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        throw new Error(
+          raw
+            ? `API retornou texto inválido (${raw.slice(0, 80)})`
+            : `API falhou (HTTP ${response.status})`
+        );
+      }
       if (!response.ok) {
-        throw new Error(data?.error || 'Falha na otimização com IA');
+        throw new Error(data?.error || `Falha na otimização com IA (HTTP ${response.status})`);
       }
 
       const plan = data as AiSchedulePlan;
