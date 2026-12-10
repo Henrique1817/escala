@@ -501,6 +501,11 @@ export default function App() {
       pjAvailability: base.pjAvailability,
       pjHourlyRate: base.pjHourlyRate,
       allowOvertime: base.allowOvertime,
+      // Horário 6x1 cadastrado nunca é apagado pela IA
+      current6x1: {
+        ...base.current6x1,
+        saturday: base.current6x1.saturday ?? next.current6x1.saturday,
+      },
     });
 
     try {
@@ -534,10 +539,22 @@ export default function App() {
       }
 
       const plan = data as AiSchedulePlan;
-      // Só turnos/folgas da equipe atual — não troca cargos nem traz gente antiga
+      // Só turnos/folgas — trava cargo/setor/nome por ID (nunca por índice)
+      const baseById = new Map(employees.map((e) => [e.id, e]));
       const withAiHours = applyAiSchedulePlan(employees, plan, store).map(
-        (emp, i) => lockIdentity(emp, employees[i])
+        (emp) => {
+          const base = baseById.get(emp.id) ?? emp;
+          return lockIdentity(emp, base);
+        }
       );
+      // Cintos de segurança: se algo tentar mudar cargo/setor, restaura
+      for (const emp of withAiHours) {
+        const base = baseById.get(emp.id);
+        if (!base) continue;
+        if (emp.cargoId !== base.cargoId) emp.cargoId = base.cargoId;
+        if (emp.setorId !== base.setorId) emp.setorId = base.setorId;
+        if (emp.name !== base.name) emp.name = base.name;
+      }
 
       let alertsBefore = 0;
       let alertsAfter = 0;

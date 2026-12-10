@@ -272,6 +272,7 @@ export function applyAiSchedulePlan(
 
     return {
       ...emp,
+      // Identidade 100% travada — IA nunca muda cargo/setor/nome/contrato
       id: emp.id,
       name: emp.name,
       cargoId: emp.cargoId,
@@ -288,12 +289,11 @@ export function applyAiSchedulePlan(
       restDays5x2: [0, second] as [number, number],
       restMode: 'fixa' as const,
       shiftCode: shiftCodeForBand(band),
+      // 5x2 fica só em optimizedShift5x2 — NÃO apaga o horário 6x1 cadastrado
       optimizedShift5x2: weekday,
       current6x1: {
-        ...weekday,
-        weeklyHours: 42,
-        restDayOfWeek: second,
-        saturday,
+        ...emp.current6x1,
+        saturday: emp.current6x1.saturday ?? saturday,
       },
     };
   });

@@ -121,11 +121,14 @@ export function enforceSetorSecondRestSpacing(
     if (day == null) return emp;
     return {
       ...emp,
+      // Nunca altera cargo/setor/nome aqui
+      id: emp.id,
+      name: emp.name,
+      cargoId: emp.cargoId,
+      setorId: emp.setorId,
       restDays5x2: [0, day] as [number, number],
-      current6x1: {
-        ...emp.current6x1,
-        restDayOfWeek: day,
-      },
+      // Mantém horário 6x1 intacto; só a 2ª folga 5x2 muda
+      current6x1: { ...emp.current6x1 },
     };
   });
 }
@@ -144,6 +147,35 @@ export function isStoreClosedOnWeekday(
 ): boolean {
   const closed = store.closedWeekdays ?? [0];
   return closed.includes(dayOfWeek);
+}
+
+/** Só o Natal (dia 25) é folga coletiva. Outros feriados a loja trabalha. */
+export const CHRISTMAS_DAY = 25;
+
+/** Natal = folga de todo mundo; demais feriados não fecham a equipe. */
+export function isTeamWideHoliday(_store: StoreConfig, day: number): boolean {
+  return day === CHRISTMAS_DAY;
+}
+
+/**
+ * Na semana domingo→sábado que contém o Natal, a 2ª folga de todos é o dia 25
+ * (não a folga Mon–Sáb habitual). Outros feriados não entram aqui.
+ */
+export function getTeamHolidaysInSundayWeek(
+  year: number,
+  monthIndex: number,
+  day: number,
+  _store: StoreConfig
+): number[] {
+  const dow = getDayOfWeek(year, monthIndex, day);
+  const sunday = day - dow;
+  const daysInMonth = getDaysInMonth(year, monthIndex);
+  const inWeek: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = sunday + i;
+    if (d >= 1 && d <= daysInMonth) inWeek.push(d);
+  }
+  return inWeek.includes(CHRISTMAS_DAY) ? [CHRISTMAS_DAY] : [];
 }
 
 /** Normaliza para [0=domingo, segundaFolga∈1..6]. */
@@ -639,9 +671,14 @@ export function analyzeDay(params: {
   } = params;
 
   const dayOfWeek = getDayOfWeek(year, monthIndex, day);
-  const isHoliday = store.holidays.includes(day);
-  const storeClosed = isStoreClosedOnWeekday(dayOfWeek, store);
-  const isSatOrHoliday = dayOfWeek === 6 || isHoliday;
+  const isHoliday = (store.holidays ?? []).includes(day);
+  const christmasOff = isTeamWideHoliday(store, day);
+  // Domingo fechado OU Natal (folga coletiva). Outros feriados: loja aberta.
+  const storeClosed =
+    isStoreClosedOnWeekday(dayOfWeek, store) || christmasOff;
+  // Horário de sábado só em feriados em que a loja trabalha (não no Natal)
+  const isSatOrHoliday =
+    dayOfWeek === 6 || (isHoliday && !christmasOff);
   const effectiveOpenTime = storeClosed
     ? '00:00'
     : isSatOrHoliday
@@ -772,38 +809,59 @@ export function analyzeDay(params: {
     let isOff = false;
     if (override?.isOff !== undefined) {
       isOff = override.isOff;
-    } else if (mode === '6x1') {
-      // Domingo já tratado como loja fechada. Folga 6x1 rotaciona em Mon–Sáb.
-      let rest6 = emp.current6x1.restDayOfWeek;
-      if (rest6 === 0) rest6 = 1;
-      const effectiveRest6x1 = isRotating
-        ? MON_SAT_DAYS[
-            (Math.max(0, MON_SAT_DAYS.indexOf(rest6 as (typeof MON_SAT_DAYS)[number])) +
-              weekIndex) %
-              MON_SAT_DAYS.length
-          ]
-        : rest6 === 0
-          ? 1
-          : rest6;
-      isOff = dayOfWeek === effectiveRest6x1;
     } else {
-      // 5x2: domingo fixo (loja fechada) + exatamente 1 folga rotativa Mon–Sáb
-      // Na mesma semana dom–sáb a 2ª folga é a mesma → no máximo 2 folgas.
-      const rotating = getRotatingSecondRestDay(emp, weekIndex);
-      isOff = dayOfWeek === rotating;
+      // Semana com feriado coletivo (ex. Natal): 2ª folga = o feriado (já storeClosed).
+      // Nos outros dias dessa semana ninguém usa a folga Mon–Sáb habitual.
+      const holidaysInWeek = getTeamHolidaysInSundayWeek(
+        year,
+        monthIndex,
+        day,
+        store
+      );
+      if (holidaysInWeek.length > 0) {
+        isOff = false;
+      } else if (mode === '6x1') {
+        // Domingo já tratado como loja fechada. Folga 6x1 rotaciona em Mon–Sáb.
+        let rest6 = emp.current6x1.restDayOfWeek;
+        if (rest6 === 0) rest6 = 1;
+        const effectiveRest6x1 = isRotating
+          ? MON_SAT_DAYS[
+              (Math.max(
+                0,
+                MON_SAT_DAYS.indexOf(rest6 as (typeof MON_SAT_DAYS)[number])
+              ) +
+                weekIndex) %
+                MON_SAT_DAYS.length
+            ]
+          : rest6 === 0
+            ? 1
+            : rest6;
+        isOff = dayOfWeek === effectiveRest6x1;
+      } else {
+        // 5x2: domingo fixo + exatamente 1 folga rotativa Mon–Sáb
+        const rotating = getRotatingSecondRestDay(emp, weekIndex);
+        isOff = dayOfWeek === rotating;
+      }
     }
 
     // No cenário hora_extra ou contratacao_hora_extra, se for dia crítico, reduz folgas ou estende turno
     let isOvertime = override?.isOvertime ?? false;
     const canDoOvertime =
       emp.allowOvertime !== undefined ? emp.allowOvertime : emp.contractType === 'CLT';
+    const holidaysInWeekForOt = getTeamHolidaysInSundayWeek(
+      year,
+      monthIndex,
+      day,
+      store
+    );
     if (
       mode === '5x2' &&
       canDoOvertime &&
       (scenario === 'hora_extra' || scenario === 'contratacao_hora_extra') &&
       isOff &&
       cargo?.requiredWhileOpen &&
-      dayOfWeek !== 0
+      dayOfWeek !== 0 &&
+      holidaysInWeekForOt.length === 0
     ) {
       // Convoca para hora extra parcial no dia sem cobertura
       isOff = false;
@@ -1301,7 +1359,8 @@ export function optimizeSchedule(params: {
 
       for (let d = 1; d <= daysInMonth; d++) {
         const dow = getDayOfWeek(year, monthIndex, d);
-        if (isStoreClosedOnWeekday(dow, store)) {
+        const isHol = isTeamWideHoliday(store, d);
+        if (isStoreClosedOnWeekday(dow, store) || isHol) {
           newOverrides[cargoPjs[0].id] = {
             ...(newOverrides[cargoPjs[0].id] || {}),
             [d]: { isOff: true },
@@ -1312,9 +1371,8 @@ export function optimizeSchedule(params: {
           };
           continue;
         }
-        const isHol = store.holidays.includes(d);
-        const dOpen = dow === 6 || isHol ? satOpen : storeOpen;
-        const dClose = dow === 6 || isHol ? satClose : storeClose;
+        const dOpen = dow === 6 ? satOpen : storeOpen;
+        const dClose = dow === 6 ? satClose : storeClose;
         const midMin = dOpen + Math.floor((dClose - dOpen) / 2);
 
         newOverrides[cargoPjs[0].id] = {
@@ -1348,10 +1406,11 @@ export function optimizeSchedule(params: {
     // 2B) Para cada dia do mês, aloca PJs disponíveis nas lacunas de cargo obrigatório ou mínimo de pessoas
     for (let d = 1; d <= daysInMonth; d++) {
       const dow = getDayOfWeek(year, monthIndex, d);
-      if (isStoreClosedOnWeekday(dow, store)) continue;
-      const isHol = store.holidays.includes(d);
-      const dOpen = dow === 6 || isHol ? satOpen : storeOpen;
-      const dClose = dow === 6 || isHol ? satClose : storeClose;
+      if (isStoreClosedOnWeekday(dow, store) || isTeamWideHoliday(store, d)) {
+        continue;
+      }
+      const dOpen = dow === 6 ? satOpen : storeOpen;
+      const dClose = dow === 6 ? satClose : storeClose;
 
       const dayAnalysis = analyzeDay({
         year,

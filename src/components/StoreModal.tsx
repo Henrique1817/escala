@@ -189,9 +189,13 @@ export const StoreModal: React.FC<StoreModalProps> = ({
                 type="text"
                 value={holidaysText}
                 onChange={(e) => setHolidaysText(e.target.value)}
-                placeholder="Ex: 25"
+                placeholder="Ex: 25, 1"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
               />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Loja trabalha nesses dias (horário de sábado). Só o Natal (25)
+                é folga de todo mundo — nessa semana a 2ª folga é o dia 25.
+              </p>
             </div>
           </div>
 

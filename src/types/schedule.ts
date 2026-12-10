@@ -107,7 +107,11 @@ export interface StoreConfig {
   overtimeHourlyMultiplier: number; // ex: 1.5 (50%)
   overtimeSundayMultiplier?: number; // ex: 2.0 (100%)
   maxOvertimeHoursPerDay?: number; // ex: 2
-  holidays: number[]; // Dias do mês que são feriados (ex: [25])
+  /**
+   * Feriados do mês (ex: [25]). Em geral a loja trabalha (horário de sábado).
+   * Exceção fixa: dia 25 (Natal) = folga coletiva de todos; naquela semana a 2ª folga é o 25.
+   */
+  holidays: number[];
   /** Dias da semana em que a loja não abre (0=Dom … 6=Sáb). Padrão: [0] */
   closedWeekdays?: number[];
   /** Curva de demanda/vendas por hora (07h até 22h -> 16 valores) */
