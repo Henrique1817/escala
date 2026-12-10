@@ -135,8 +135,20 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                   >
                     <td className="px-6 py-3.5">
                       <div className="font-bold text-slate-900">{emp.name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        Turno #{emp.shiftCode}
+                      <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
+                        <span>
+                          {emp.turno === 'tarde'
+                            ? 'Tarde'
+                            : emp.turno === 'manha'
+                              ? 'Manhã'
+                              : `Cód. ${emp.shiftCode}`}
+                        </span>
+                        {emp.turno && (
+                          <span className="text-slate-300">·</span>
+                        )}
+                        {emp.turno && (
+                          <span>#{emp.shiftCode}</span>
+                        )}
                       </div>
                     </td>
 

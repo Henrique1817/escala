@@ -9,7 +9,7 @@ import {
 export const INITIAL_STORE: StoreConfig = {
   id: 'store-1',
   name: 'Farma&cia - Bela Vista',
-  openTime: '08:00',
+  openTime: '07:50',
   closeTime: '21:00',
   saturdayOpenTime: '09:00',
   saturdayCloseTime: '20:00',
@@ -44,8 +44,17 @@ export const INITIAL_CARGOS: Cargo[] = [
   {
     id: 'cargo-atendente',
     setorId: 'setor-atendimento',
-    name: 'Atendente',
+    name: 'Atendente 1',
     color: '#F59E0B',
+    requiredWhileOpen: true,
+    minPerHour: 1,
+    requiredDailyMin: 1,
+  },
+  {
+    id: 'cargo-atendente-2',
+    setorId: 'setor-atendimento',
+    name: 'Atendente 2',
+    color: '#D97706',
     requiredWhileOpen: true,
     minPerHour: 1,
     requiredDailyMin: 1,
@@ -98,6 +107,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 2],
     restMode: 'rotativa',
     shiftCode: '1',
+    turno: 'manha',
     pjNoFixedSchedule: false,
   },
   {
@@ -119,6 +129,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 4],
     restMode: 'rotativa',
     shiftCode: '2',
+    turno: 'tarde',
     pjNoFixedSchedule: false,
   },
   {
@@ -140,6 +151,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 3],
     restMode: 'rotativa',
     shiftCode: '3',
+    turno: 'manha',
     pjNoFixedSchedule: false,
   },
   {
@@ -161,13 +173,14 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 5],
     restMode: 'rotativa',
     shiftCode: '2',
+    turno: 'tarde',
     pjNoFixedSchedule: false,
   },
   {
     id: 'emp-5',
     name: 'Vania Cecília',
     setorId: 'setor-atendimento',
-    cargoId: 'cargo-atendente',
+    cargoId: 'cargo-atendente-2',
     contractType: 'CLT',
     salary: 2150,
     cltChargesPct: 0,
@@ -182,6 +195,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 1],
     restMode: 'rotativa',
     shiftCode: '1',
+    turno: 'manha',
     pjNoFixedSchedule: false,
   },
   {
@@ -203,6 +217,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 6],
     restMode: 'rotativa',
     shiftCode: '2',
+    turno: 'tarde',
     pjNoFixedSchedule: false,
   },
   {
@@ -224,10 +239,15 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 2],
     restMode: 'rotativa',
     shiftCode: 'PJ',
+    turno: 'manha',
     pjNoFixedSchedule: true,
     pjAvailability: 'Flexível · Prioridade Abertura/Manhã',
     pjHourlyRate: 45,
-    pjCanCoverCargoIds: ['cargo-balconista', 'cargo-atendente'],
+    pjCanCoverCargoIds: [
+      'cargo-balconista',
+      'cargo-atendente',
+      'cargo-atendente-2',
+    ],
     allowOvertime: false,
   },
   {
@@ -249,10 +269,15 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     restDays5x2: [0, 5],
     restMode: 'rotativa',
     shiftCode: 'PJ',
+    turno: 'tarde',
     pjNoFixedSchedule: true,
     pjAvailability: 'Flexível · Prioridade Tarde/Fechamento',
     pjHourlyRate: 45,
-    pjCanCoverCargoIds: ['cargo-balconista', 'cargo-atendente'],
+    pjCanCoverCargoIds: [
+      'cargo-balconista',
+      'cargo-atendente',
+      'cargo-atendente-2',
+    ],
     allowOvertime: false,
   },
 ];

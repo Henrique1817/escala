@@ -17,6 +17,11 @@ import {
   INITIAL_STORE,
 } from './data/initialData';
 import {
+  applyAiSchedulePlan,
+  buildAiSchedulePromptPayload,
+  type AiSchedulePlan,
+} from './engine/aiSchedule';
+import {
   analyzeDay,
   calculateScenarioSummaries,
   defaultPjCanCoverCargoIds,
@@ -66,12 +71,38 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
         snapshot.setores.find((s) => /atendimento/i.test(s.name))?.id ??
         snapshot.setores[0]?.id ??
         'setor-atendimento',
-      name: 'Atendente',
+      name: 'Atendente 1',
       color: '#F59E0B',
       requiredWhileOpen: true,
       minPerHour: 1,
       requiredDailyMin: 1,
     });
+  }
+
+  // Atendente único → Atendente 1; cria Atendente 2 se ainda não existir
+  const plainAtendente = cargos.find(
+    (c) => /^atendente$/i.test(c.name.trim())
+  );
+  if (plainAtendente) {
+    cargos = cargos.map((c) =>
+      c.id === plainAtendente.id ? { ...c, name: 'Atendente 1' } : c
+    );
+  }
+  if (
+    cargos.some((c) => /atendente/i.test(c.name)) &&
+    !cargos.some((c) => /atendente\s*2/i.test(c.name))
+  ) {
+    const template =
+      cargos.find((c) => /atendente\s*1/i.test(c.name)) ??
+      cargos.find((c) => /atendente/i.test(c.name));
+    if (template) {
+      cargos.push({
+        ...template,
+        id: 'cargo-atendente-2',
+        name: 'Atendente 2',
+        color: '#D97706',
+      });
+    }
   }
 
   cargos = cargos.map((c) => {
@@ -89,13 +120,32 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
 
   // Nunca realoca cargo/setor automaticamente — profissão é do usuário.
 
+  const store = {
+    ...snapshot.store,
+    openTime: snapshot.store.openTime === '08:00' ? '07:50' : snapshot.store.openTime,
+    closedWeekdays: snapshot.store.closedWeekdays ?? [0],
+  };
+
   // Domingo fixo + 2ª folga Mon–Sáb; loja fechada domingo
   // PJ sem lista de cobertura → cobre cargos essenciais (multi-função)
   employees = employees.map((e) => {
+    const start = e.current6x1?.start ?? store.openTime;
+    const startMin =
+      Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5) || 0);
+    const openMin =
+      Number(store.openTime.slice(0, 2)) * 60 +
+      Number(store.openTime.slice(3, 5) || 0);
+    const closeMin =
+      Number(store.closeTime.slice(0, 2)) * 60 +
+      Number(store.closeTime.slice(3, 5) || 0);
+    const mid = (openMin + closeMin) / 2;
+    const inferredTurno = startMin < mid - 60 ? 'manha' : 'tarde';
+
     const next: typeof e = {
       ...e,
       restDays5x2: normalizeRestDays5x2(e.restDays5x2),
       restMode: e.restMode ?? 'rotativa',
+      turno: e.turno ?? inferredTurno,
       // Limpa turno 5x2 “otimizado” antigo que espremia horários
       optimizedShift5x2: undefined,
     };
@@ -107,11 +157,6 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     }
     return next;
   });
-
-  const store = {
-    ...snapshot.store,
-    closedWeekdays: snapshot.store.closedWeekdays ?? [0],
-  };
 
   // Remove overrides que cancelavam a 2ª folga (cobertura automática antiga)
   const empById = Object.fromEntries(employees.map((e) => [e.id, e]));
@@ -471,30 +516,94 @@ export default function App() {
     setOptimizationBanner(null);
   };
 
-  const handleOptimizeSchedule = () => {
-    if (employees.length === 0) return;
+  const [optimizing, setOptimizing] = useState(false);
+
+  const handleOptimizeSchedule = async () => {
+    if (employees.length === 0 || optimizing) return;
     pushHistory();
     setMode('5x2');
-    const result = optimizeSchedule({
-      year,
-      monthIndex,
-      store,
-      setores,
-      cargos,
-      employees,
-      mode: '5x2',
-      scenario: activeScenario,
-      overrides,
-    });
-    setEmployees(result.employees);
-    setOverrides(result.overrides);
-    setOptimizationBanner(
-      `Escala 5x2: domingo fixo + 2ª folga rotativa (seg–sáb), cobrindo balconista/atendente/farmacêutico${
-        result.pjAllocationsCount > 0
-          ? ` · ${result.pjAllocationsCount} turno(s) PJ`
-          : ''
-      } · Alertas: ${result.alertsBefore} → ${result.alertsAfter}.`
-    );
+    setOptimizing(true);
+    setOptimizationBanner('IA calculando turnos de 42h e melhores folgas…');
+
+    try {
+      const payload = buildAiSchedulePromptPayload({
+        year,
+        monthIndex,
+        store,
+        cargos,
+        setores,
+        employees,
+      });
+
+      const response = await fetch('/api/optimize-schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'Falha na otimização com IA');
+      }
+
+      const plan = data as AiSchedulePlan;
+      const withAiHours = applyAiSchedulePlan(employees, plan, store);
+
+      const result = optimizeSchedule({
+        year,
+        monthIndex,
+        store,
+        setores,
+        cargos,
+        employees: withAiHours,
+        mode: '5x2',
+        scenario: activeScenario,
+        overrides,
+      });
+
+      // Mantém turnos/folgas da IA; usa o otimizador só para reforçar PJs/cobertura
+      const merged = result.employees.map((emp) => {
+        const ai = withAiHours.find((e) => e.id === emp.id);
+        if (!ai) return emp;
+        if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) return emp;
+        return {
+          ...emp,
+          turno: ai.turno,
+          restDays5x2: ai.restDays5x2,
+          restMode: ai.restMode,
+          current6x1: ai.current6x1,
+          optimizedShift5x2: ai.optimizedShift5x2,
+          shiftCode: ai.shiftCode,
+        };
+      });
+
+      setEmployees(merged);
+      setOverrides(result.overrides);
+      setOptimizationBanner(
+        `IA: 42h/sem + folgas definidas. ${plan.rationale} · Alertas: ${result.alertsBefore} → ${result.alertsAfter}.`
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Não foi possível usar a IA';
+      // Fallback heurístico local
+      const result = optimizeSchedule({
+        year,
+        monthIndex,
+        store,
+        setores,
+        cargos,
+        employees,
+        mode: '5x2',
+        scenario: activeScenario,
+        overrides,
+      });
+      setEmployees(result.employees);
+      setOverrides(result.overrides);
+      setOptimizationBanner(
+        `IA indisponível (${message}). Usei otimização local de folgas. Confira OPENAI_API_KEY no .env / Vercel.`
+      );
+    } finally {
+      setOptimizing(false);
+    }
   };
 
   return (
@@ -527,7 +636,10 @@ export default function App() {
           setDefaultCargoForNew(cargoId);
           setEmployeeModalOpen(true);
         }}
-        onOptimizeSchedule={handleOptimizeSchedule}
+        onOptimizeSchedule={() => {
+          void handleOptimizeSchedule();
+        }}
+        optimizing={optimizing}
         onResetDemo={handleResetDemo}
       />
 

@@ -52,6 +52,7 @@ interface TopHeaderProps {
   onOpenSetorCargoModal: () => void;
   onOpenAddEmployee: (cargoId?: string) => void;
   onOptimizeSchedule: () => void;
+  optimizing?: boolean;
   onResetDemo: () => void;
 }
 
@@ -80,6 +81,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenSetorCargoModal,
   onOpenAddEmployee,
   onOptimizeSchedule,
+  optimizing = false,
   onResetDemo,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -195,11 +197,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
             <button
               onClick={onOptimizeSchedule}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
-              title="Distribuir folgas para nunca faltar balconista, atendente e farmacêutico no dia"
+              disabled={optimizing}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors"
+              title="IA organiza turnos 42h/sem e a melhor folga de cada um"
             >
-              <Wand2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Otimizar Escala</span>
+              <Wand2
+                className={`w-3.5 h-3.5 ${optimizing ? 'animate-spin' : ''}`}
+              />
+              <span className="hidden sm:inline">
+                {optimizing ? 'IA organizando…' : 'Organizar com IA'}
+              </span>
             </button>
 
             <button

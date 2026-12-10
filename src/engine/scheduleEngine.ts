@@ -335,6 +335,9 @@ export function convert6x1To5x2Shift(
   emp: Employee,
   _store: StoreConfig
 ): ShiftWindow {
+  if (emp.optimizedShift5x2) {
+    return { ...emp.optimizedShift5x2 };
+  }
   const s6 = emp.current6x1;
   return {
     start: s6.start,

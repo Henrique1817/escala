@@ -1,0 +1,89 @@
+import { createOpenAI } from '@ai-sdk/openai';
+import { generateText, Output } from 'ai';
+import { z } from 'zod';
+
+const shiftSchema = z.object({
+  start: z.string(),
+  lunchStart: z.string(),
+  lunchEnd: z.string(),
+  end: z.string(),
+});
+
+export const aiPlanSchema = z.object({
+  rationale: z.string(),
+  assignments: z.array(
+    z.object({
+      employeeId: z.string(),
+      band: z.enum(['morning', 'afternoon']),
+      secondRestDay: z.number().int().min(1).max(6),
+      weekdayShift: shiftSchema,
+      saturdayShift: shiftSchema.optional(),
+    })
+  ),
+});
+
+export type AiPlanResult = z.infer<typeof aiPlanSchema>;
+
+export async function runAiOptimize(payload: unknown): Promise<AiPlanResult> {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'OPENAI_API_KEY não configurada. Defina no .env ou nas variáveis da Vercel.'
+    );
+  }
+
+  const data = payload as {
+    employees?: { id: string }[];
+  };
+  if (!data?.employees?.length) {
+    throw new Error('Payload inválido: sem funcionários.');
+  }
+
+  const openai = createOpenAI({ apiKey });
+
+  const { output } = await generateText({
+    model: openai('gpt-4o'),
+    output: Output.object({ schema: aiPlanSchema }),
+    temperature: 0.2,
+    prompt: `Você é um especialista em escala de farmácia (Brasil), regime 5x2.
+
+REGRAS OBRIGATÓRIAS DE HORÁRIO:
+- Loja: abertura 07:50 · fechamento 21:00 (use os horários do payload se diferentes).
+- Todo funcionário trabalha exatamente 8h24 ÚTEIS por dia (504 min) → 42h/semana em 5 dias.
+- TURNO MANHÃ (band=morning):
+  - Cobre a ABERTURA.
+  - Almoço de 1h20 (80 min).
+  - Use o exampleShift de rules.morning (ex.: 07:50–17:34 com almoço 12:00–13:20).
+- TURNO TARDE (band=afternoon):
+  - Cobre o FECHAMENTO.
+  - Almoço de 1h00 (60 min).
+  - Use o exampleShift de rules.afternoon (ex.: 11:36–21:00 com almoço 16:00–17:00).
+- weekdayShift DEVE bater com esses minutos úteis e duração de almoço do turno.
+
+FOLGAS:
+- Domingo sempre folga.
+- Uma 2ª folga entre segunda(1) e sábado(6).
+- Espalhe folgas para não zerar cargos obrigatórios no mesmo dia.
+
+DISTRIBUIÇÃO:
+- Respeite turnoPreferido/bandHint do funcionário sempre que possível.
+- Equilibre quantidade de gente de manhã e de tarde.
+- Retorne assignment para CADA employeeId (não invente IDs).
+
+DADOS:
+${JSON.stringify(payload, null, 2)}
+`,
+  });
+
+  if (!output) {
+    throw new Error('A IA não retornou um plano válido.');
+  }
+
+  const employeeIds = new Set(data.employees.map((e) => e.id));
+  return {
+    rationale: output.rationale,
+    assignments: output.assignments.filter((a) =>
+      employeeIds.has(a.employeeId)
+    ),
+  };
+}

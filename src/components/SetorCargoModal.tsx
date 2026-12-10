@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { X, Plus, Trash2 } from 'lucide-react';
+import { Copy, Plus, Trash2, X } from 'lucide-react';
 import { Cargo, Setor } from '../types/schedule';
+import { nextNumberedCargoName } from '../utils/cargoNames';
 
 interface SetorCargoModalProps {
   setores: Setor[];
@@ -90,6 +91,23 @@ export const SetorCargoModal: React.FC<SetorCargoModalProps> = ({
 
   const handleDeleteCargo = (id: string) => {
     onSaveCargos(cargos.filter((c) => c.id !== id));
+  };
+
+  const handleDuplicateCargo = (id: string) => {
+    const source = cargos.find((c) => c.id === id);
+    if (!source) return;
+    const name = nextNumberedCargoName(
+      source.name,
+      cargos.map((c) => c.name)
+    );
+    onSaveCargos([
+      ...cargos,
+      {
+        ...source,
+        id: `cargo-${Date.now()}`,
+        name,
+      },
+    ]);
   };
 
   const handleDeleteAllCargos = () => {
@@ -237,7 +255,7 @@ export const SetorCargoModal: React.FC<SetorCargoModalProps> = ({
                       type="text"
                       value={newCargoName}
                       onChange={(e) => setNewCargoName(e.target.value)}
-                      placeholder="Ex: Supervisor, Estoquista..."
+                      placeholder="Ex: Atendente 1, Balconista 2..."
                       className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -359,6 +377,14 @@ export const SetorCargoModal: React.FC<SetorCargoModalProps> = ({
                               }`}
                           >
                             {c.requiredWhileOpen ? 'Obrigatório' : 'Opcional'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateCargo(c.id)}
+                            className="p-1.5 text-slate-400 hover:text-blue-600"
+                            title="Duplicar como cargo numerado (ex: Atendente 2)"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleDeleteCargo(c.id)}

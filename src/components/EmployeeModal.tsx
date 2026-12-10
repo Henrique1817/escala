@@ -6,7 +6,13 @@ import {
   Employee,
   Setor,
   StoreConfig,
+  WorkTurno,
 } from '../types/schedule';
+import {
+  bandFromTurno,
+  buildBandShift,
+  inferTurnoFromShift,
+} from '../engine/aiSchedule';
 import {
   calculateEmployeeMonthlyCost,
   convert6x1To5x2Shift,
@@ -122,6 +128,10 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     initialRotating === 0 ? 2 : initialRotating
   );
   const [shiftCode, setShiftCode] = useState(employee?.shiftCode ?? '1');
+  const [turno, setTurno] = useState<WorkTurno>(
+    employee?.turno ??
+      inferTurnoFromShift(employee?.current6x1.start ?? '08:00', store)
+  );
 
   // PJ fields
   const [pjNoFixedSchedule, setPjNoFixedSchedule] = useState(
@@ -183,7 +193,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     restDays5x2: [0, Number(rest5x2Rotating) || 2],
     restMode,
     optimizedShift5x2: undefined,
-    shiftCode: shiftCode || '1',
+    shiftCode: shiftCode || (turno === 'manha' ? '1' : '2'),
+    turno,
     pjNoFixedSchedule: contractType === 'PJ' ? pjNoFixedSchedule : false,
     pjAvailability: contractType === 'PJ' ? pjAvailability : undefined,
     pjHourlyRate: contractType === 'PJ' ? Number(pjHourlyRate) || 0 : undefined,
@@ -255,8 +266,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             </div>
           </div>
 
-          {/* Cargo & Setor */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Cargo, Setor & Turno */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Cargo
@@ -288,6 +299,37 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Turno
+              </label>
+              <select
+                value={turno}
+                onChange={(e) => {
+                  const next = e.target.value as WorkTurno;
+                  setTurno(next);
+                  setShiftCode(next === 'manha' ? '1' : '2');
+                  const shift = buildBandShift(
+                    bandFromTurno(next),
+                    store,
+                    false
+                  );
+                  setStart6x1(shift.start);
+                  setLunchStart6x1(shift.lunchStart);
+                  setLunchEnd6x1(shift.lunchEnd);
+                  setEnd6x1(shift.end);
+                  setWeeklyHoursPart(42);
+                  setWeeklyMinutesPart(0);
+                }}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="manha">Manhã (almoço 1h20)</option>
+                <option value="tarde">Tarde (almoço 1h)</option>
+              </select>
+              <p className="text-[10px] text-slate-500 mt-1">
+                8h24 úteis · loja {store.openTime}–{store.closeTime}
+              </p>
             </div>
           </div>
 

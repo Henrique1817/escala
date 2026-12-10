@@ -1,5 +1,7 @@
 export type ContractType = 'CLT' | 'PJ';
 export type ScheduleMode = '6x1' | '5x2';
+/** Turno operacional do funcionário (manhã / tarde) */
+export type WorkTurno = 'manha' | 'tarde';
 export type ScenarioType =
   | 'contratacao'
   | 'hora_extra'
@@ -70,6 +72,11 @@ export interface Employee {
   optimizedShift5x2?: ShiftWindow;
   /** Código de turno visual na escala do mês (ex: 1, 2, 3, 4) */
   shiftCode: string;
+  /**
+   * Turno preferencial/atribuído: manhã (abertura) ou tarde (fechamento).
+   * Usado pela IA e para identificação rápida na equipe.
+   */
+  turno?: WorkTurno;
   /** Para PJ: sem horário fixo (alocação flexível / sob demanda) */
   pjNoFixedSchedule: boolean;
   /** Para PJ: disponibilidade/preferência opcional */
