@@ -54,6 +54,8 @@ interface TopHeaderProps {
   onOptimizeSchedule: () => void;
   optimizing?: boolean;
   onResetDemo: () => void;
+  /** Status do banco (Supabase) */
+  dbStatus?: 'local' | 'loading' | 'online' | 'offline';
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -83,6 +85,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOptimizeSchedule,
   optimizing = false,
   onResetDemo,
+  dbStatus = 'local',
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -123,6 +126,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                         ? '5x2·9h'
                         : '5x2·8h24'}
                   </span>
+                  {dbStatus !== 'local' && (
+                    <span
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                        dbStatus === 'online'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : dbStatus === 'loading'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-slate-50 text-slate-500 border-slate-200'
+                      }`}
+                      title="Sincronização com o banco Supabase"
+                    >
+                      {dbStatus === 'online'
+                        ? 'DB'
+                        : dbStatus === 'loading'
+                          ? 'DB…'
+                          : 'DB off'}
+                    </span>
+                  )}
                 </div>
                 <button
                   onClick={onOpenStoreModal}

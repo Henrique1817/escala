@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cargo,
   DayOverridesMap,
@@ -19,6 +19,8 @@ import {
   INITIAL_SETORES,
   INITIAL_STORE,
 } from './data/initialData';
+import { isSupabaseConfigured } from './lib/supabase';
+import { loadWorkspaceFromDb, saveWorkspaceToDb } from './lib/db';
 import {
   applyAiSchedulePlan,
   bandFromTurno,
@@ -321,6 +323,91 @@ export default function App() {
   const [monthIndex, setMonthIndex] = useState(11); // Dezembro de 2026
   const [selectedDay, setSelectedDay] = useState(16);
   const [mode, setMode] = useState<ScheduleMode>('5x2');
+  const [dbReady, setDbReady] = useState(!isSupabaseConfigured);
+  const [dbConnected, setDbConnected] = useState(false);
+  const hydrateDone = useRef(false);
+
+  // Hidrata do Supabase (fonte da verdade entre navegadores/deploys)
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let cancelled = false;
+
+    (async () => {
+      const remote = await loadWorkspaceFromDb();
+      if (cancelled) return;
+
+      if (remote && !isLegacyDemoSnapshot(remote.snapshot)) {
+        const migrated = migrateEssentialDailyCargos({
+          ...remote.snapshot,
+          seedVersion: DATA_SEED_VERSION,
+        });
+        setStore(migrated.store);
+        setSetores(migrated.setores);
+        setCargos(migrated.cargos);
+        setEmployees(migrated.employees);
+        setOverrides(migrated.overrides);
+        setMode(remote.meta.scheduleMode);
+        setYear(remote.meta.year);
+        setMonthIndex(remote.meta.monthIndex);
+        setDbConnected(true);
+      } else {
+        // Banco vazio: publica a escala atual (seed/local) uma vez
+        const ok = await saveWorkspaceToDb(
+          {
+            seedVersion: DATA_SEED_VERSION,
+            store: initial.store,
+            setores: initial.setores,
+            cargos: initial.cargos,
+            employees: initial.employees,
+            overrides: initial.overrides,
+          },
+          { scheduleMode: '5x2', year: 2026, monthIndex: 11 }
+        );
+        setDbConnected(ok);
+      }
+
+      hydrateDone.current = true;
+      setDbReady(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persiste no Supabase (debounce) depois da hidratação
+  useEffect(() => {
+    if (!isSupabaseConfigured || !dbReady || !hydrateDone.current) return;
+
+    const timer = window.setTimeout(() => {
+      void saveWorkspaceToDb(
+        {
+          seedVersion: DATA_SEED_VERSION,
+          store,
+          setores,
+          cargos,
+          employees,
+          overrides,
+        },
+        { scheduleMode: mode, year, monthIndex }
+      ).then((ok) => {
+        if (ok) setDbConnected(true);
+      });
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    store,
+    setores,
+    cargos,
+    employees,
+    overrides,
+    mode,
+    year,
+    monthIndex,
+    dbReady,
+  ]);
   const [activeScenario, setActiveScenario] =
     useState<ScenarioType>('menos_horario');
   const [selectedSetorId, setSelectedSetorId] = useState<string>('all');
@@ -867,6 +954,15 @@ export default function App() {
         }}
         optimizing={optimizing}
         onResetDemo={handleResetDemo}
+        dbStatus={
+          !isSupabaseConfigured
+            ? 'local'
+            : !dbReady
+              ? 'loading'
+              : dbConnected
+                ? 'online'
+                : 'offline'
+        }
       />
 
       <main className="flex-1 px-4 lg:px-6 py-5 space-y-5 max-w-[1600px] w-full mx-auto">
