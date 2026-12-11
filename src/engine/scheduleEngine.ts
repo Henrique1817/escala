@@ -5,6 +5,9 @@ import {
   DayOverridesMap,
   Employee,
   GapInterval,
+  LunchCoverageReport,
+  LunchCoverageRisk,
+  LunchOverlapInterval,
   ScenarioCostSummary,
   ScenarioType,
   ScheduleMode,
@@ -769,134 +772,121 @@ function lunchWindowOf(
   return { start, end, dur: end - start };
 }
 
+function isAtLunchAtMinute(shift: ShiftWindow, minute: number): boolean {
+  const lunch = lunchWindowOf(shift);
+  if (!lunch) return false;
+  return minute >= lunch.start && minute < lunch.end;
+}
+
 /**
- * Reposiciona almoços para que cargos obrigatórios não fiquem sem cobertura
- * enquanto alguém almoça. Não mexe em entrada/saída — só lunchStart/lunchEnd.
+ * Relatório de almoço (somente leitura — não altera horários CLT/PJ).
+ * Conta quantas pessoas almoçam juntas e se cargos obrigatórios ficam descobertos.
  */
-export function staggerLunchesForRequiredCargos(params: {
+export function buildLunchCoverageReport(params: {
   schedules: DayEmployeeSchedule[];
   cargos: Cargo[];
   openMin: number;
   closeMin: number;
-}): {
-  schedules: DayEmployeeSchedule[];
-  adjustments: { empId: string; shift: ShiftWindow }[];
-} {
+}): LunchCoverageReport {
   const { schedules, cargos, openMin, closeMin } = params;
-  const next = schedules.map((s) => ({
-    ...s,
-    shift: s.shift ? { ...s.shift } : null,
-  }));
-  const adjustments: { empId: string; shift: ShiftWindow }[] = [];
   const step = 10;
 
-  const coverageAt = (cargoId: string, m: number, ignoreEmpId?: string) =>
-    next.filter(
-      (s) =>
-        s.employee.id !== ignoreEmpId &&
-        countsForCargo(s, cargoId, cargos) &&
-        isEmployeePresentOnDay(s) &&
-        s.shift &&
-        isEmployeeWorkingAtMinute(s.shift, m)
-    ).length;
+  type Bucket = { minutes: number[]; names: Set<string>; count: number };
+  const concurrentBuckets: Bucket[] = [];
+  let peakAtLunch = 0;
 
-  for (const cargo of cargos) {
-    if (!cargo.requiredWhileOpen && getRequiredDailyMin(cargo) <= 0) continue;
-    const need = Math.max(
-      1,
-      cargo.minPerHour || 1,
-      getRequiredDailyMin(cargo)
-    );
+  const riskMinutes: Record<string, number[]> = {};
+  const riskLunchNames: Record<string, Set<string>> = {};
 
-    const workers = next
-      .filter(
-        (s) =>
-          !s.isOff &&
-          s.shift &&
-          countsForCargo(s, cargo.id, cargos) &&
-          lunchWindowOf(s.shift)
-      )
-      .sort((a, b) => a.employee.name.localeCompare(b.employee.name, 'pt-BR'));
-
-    if (workers.length <= 1) continue;
-
-    // 1ª pessoa mantém almoço; demais são deslocadas se gerarem buraco
-    for (let i = 1; i < workers.length; i++) {
-      const s = workers[i];
-      const shift = s.shift!;
-      const lunch = lunchWindowOf(shift);
-      if (!lunch) continue;
-
-      const causesGap = () => {
-        for (let m = lunch!.start; m < lunch!.end; m += step) {
-          if (coverageAt(cargo.id, m, s.employee.id) < need) return true;
-        }
-        return false;
-      };
-
-      if (!causesGap()) continue;
-
-      const shiftStart = parseTimeToMinutes(shift.start);
-      const shiftEnd = parseTimeToMinutes(shift.end);
-      const earliest = Math.max(shiftStart + 60, openMin + 60, 11 * 60);
-      const latest = Math.min(shiftEnd - lunch.dur - 30, closeMin - 60, 17 * 60 + 30);
-      if (latest < earliest) continue;
-
-      let bestStart = lunch.start;
-      let bestScore = -Infinity;
-
-      // Tenta slots a cada 15 min; prioriza não criar buraco e manter perto do original
-      for (let cand = earliest; cand <= latest; cand += 15) {
-        const candEnd = cand + lunch.dur;
-        let gapMins = 0;
-        for (let m = cand; m < candEnd; m += step) {
-          if (coverageAt(cargo.id, m, s.employee.id) < need) gapMins += step;
-        }
-        const nearBonus = -Math.abs(cand - lunch.start) / 30;
-        const score = (gapMins === 0 ? 1000 : 0) - gapMins + nearBonus;
-        if (score > bestScore) {
-          bestScore = score;
-          bestStart = cand;
-        }
-      }
-
-      if (bestStart === lunch.start && causesGap()) {
-        // Empurra para logo após o almoço de alguém que cobre o mesmo cargo
-        const others = workers
-          .filter((w) => w.employee.id !== s.employee.id && w.shift)
-          .map((w) => lunchWindowOf(w.shift!))
-          .filter((w): w is { start: number; end: number; dur: number } => !!w)
-          .sort((a, b) => a.end - b.end);
-        for (const o of others) {
-          const cand = Math.min(latest, Math.max(earliest, o.end));
-          if (cand + lunch.dur <= shiftEnd) {
-            bestStart = cand;
-            break;
-          }
-        }
-      }
-
-      if (bestStart === lunch.start) continue;
-
-      const newShift: ShiftWindow = {
-        ...shift,
-        lunchStart: formatMinutesToTime(bestStart),
-        lunchEnd: formatMinutesToTime(bestStart + lunch.dur),
-      };
-      const idx = next.findIndex((x) => x.employee.id === s.employee.id);
-      if (idx < 0) continue;
-      next[idx] = {
-        ...next[idx],
-        shift: newShift,
-        workedMinutes: getWorkedMinutes(newShift),
-      };
-      // Atualiza referência no array workers
-      workers[i] = next[idx];
-      adjustments.push({ empId: s.employee.id, shift: newShift });
+  for (const c of cargos) {
+    if (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) {
+      riskMinutes[c.id] = [];
+      riskLunchNames[c.id] = new Set();
     }
   }
 
-  return { schedules: next, adjustments };
+  for (let m = openMin; m < closeMin; m += step) {
+    const atLunch = schedules.filter(
+      (s) => !s.isOff && s.shift && isAtLunchAtMinute(s.shift, m)
+    );
+    const count = atLunch.length;
+    if (count > peakAtLunch) peakAtLunch = count;
+
+    if (count >= 2) {
+      const names = atLunch.map((s) => s.employee.name);
+      const last = concurrentBuckets[concurrentBuckets.length - 1];
+      const sameGroup =
+        last &&
+        last.count === count &&
+        last.minutes[last.minutes.length - 1] === m - step &&
+        names.every((n) => last.names.has(n)) &&
+        last.names.size === names.length;
+      if (sameGroup) {
+        last.minutes.push(m);
+      } else {
+        concurrentBuckets.push({
+          minutes: [m],
+          names: new Set(names),
+          count,
+        });
+      }
+    }
+
+    for (const c of cargos) {
+      if (!riskMinutes[c.id]) continue;
+      const need = Math.max(
+        1,
+        c.minPerHour || 1,
+        getRequiredDailyMin(c)
+      );
+      let present = 0;
+      const lunching: string[] = [];
+      for (const s of schedules) {
+        if (s.isOff || !s.shift) continue;
+        if (!countsForCargo(s, c.id, cargos)) continue;
+        if (isEmployeeWorkingAtMinute(s.shift, m)) {
+          present++;
+        } else if (isAtLunchAtMinute(s.shift, m)) {
+          lunching.push(s.employee.name);
+        }
+      }
+      if (present < need && lunching.length > 0) {
+        riskMinutes[c.id].push(m);
+        for (const n of lunching) riskLunchNames[c.id].add(n);
+      }
+    }
+  }
+
+  const concurrentLunches: LunchOverlapInterval[] = concurrentBuckets.map(
+    (b) => {
+      const startMin = b.minutes[0];
+      const endMin = b.minutes[b.minutes.length - 1] + step;
+      return {
+        startMin,
+        endMin,
+        label: `${formatMinutesToTime(startMin)}–${formatMinutesToTime(endMin)}`,
+        peopleCount: b.count,
+        names: [...b.names].sort((a, c) => a.localeCompare(c, 'pt-BR')),
+      };
+    }
+  );
+
+  const coverageRisks: LunchCoverageRisk[] = cargos
+    .filter((c) => (riskMinutes[c.id]?.length ?? 0) > 0)
+    .map((c) => ({
+      cargoName: c.name,
+      intervals: mergeMinuteGaps(riskMinutes[c.id], step),
+      atLunchNames: [...(riskLunchNames[c.id] ?? [])].sort((a, b) =>
+        a.localeCompare(b, 'pt-BR')
+      ),
+    }));
+
+  return {
+    peakAtLunch,
+    concurrentLunches,
+    coverageRisks,
+    hasIntercorrencia: coverageRisks.length > 0,
+  };
 }
 
 function mergeMinuteGaps(minutes: number[], step: number): GapInterval[] {
@@ -1032,6 +1022,12 @@ export function analyzeDay(params: {
       alertCount: 0,
       peakPeople: 0,
       autoPjAssignments: [],
+      lunchReport: {
+        peakAtLunch: 0,
+        concurrentLunches: [],
+        coverageRisks: [],
+        hasIntercorrencia: false,
+      },
     };
   }
 
@@ -1225,30 +1221,15 @@ export function analyzeDay(params: {
     closeMin,
   });
   schedules = autoPj.schedules;
+  const autoPjAssignments = autoPj.assignments;
 
-  // Escalonar almoços: cargos obrigatórios não podem ficar descobertos
-  const lunchFix = staggerLunchesForRequiredCargos({
+  // Relatório de almoço (somente leitura — não altera CLT nem PJ)
+  const lunchReport = buildLunchCoverageReport({
     schedules,
     cargos,
     openMin,
     closeMin,
   });
-  schedules = lunchFix.schedules;
-
-  // Segunda passagem de PJ: cobre buracos que restaram (ex.: 1 só no cargo almoçando)
-  const autoPjAfterLunch = autoCoverGapsWithFreePjs({
-    schedules,
-    cargos,
-    overrides,
-    day,
-    openMin,
-    closeMin,
-  });
-  schedules = autoPjAfterLunch.schedules;
-  const autoPjAssignments = [
-    ...autoPj.assignments,
-    ...autoPjAfterLunch.assignments,
-  ];
 
   // Análise minuto a minuto (passo de 10 min) durante horário efetivo da loja
   const step = 10;
@@ -1304,22 +1285,17 @@ export function analyzeDay(params: {
       if (need <= 0) continue;
       const count = byCargoAtM[c.id] || 0;
       if (count < need) {
-        // Cargo obrigatório descoberto = buraco crítico (mesmo se for almoço).
-        // lunchAlone fica como alerta extra de UX quando alguém do cargo está almoçando.
+        // Almoço descoberto → alerta de almoço; demais buracos → crítico
         const someoneAtLunch = schedules.some((s) => {
           if (!countsForCargo(s, c.id, cargos) || s.isOff || !s.shift)
             return false;
-          if (!s.shift.lunchStart || !s.shift.lunchEnd) return false;
-          const ls = parseTimeToMinutes(s.shift.lunchStart);
-          const le = parseTimeToMinutes(s.shift.lunchEnd);
-          return m >= ls && m < le;
+          return isAtLunchAtMinute(s.shift, m);
         });
 
         if (someoneAtLunch) {
           if (!lunchAloneMap[c.id]) lunchAloneMap[c.id] = [];
           lunchAloneMap[c.id].push(m);
-        }
-        if (criticalGapsMap[c.id]) {
+        } else if (criticalGapsMap[c.id]) {
           criticalGapsMap[c.id].push(m);
         }
       }
@@ -1399,7 +1375,7 @@ export function analyzeDay(params: {
     alertCount,
     peakPeople,
     autoPjAssignments,
-    autoLunchAdjustments: lunchFix.adjustments,
+    lunchReport,
   };
 }
 

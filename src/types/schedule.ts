@@ -184,13 +184,36 @@ export interface DayAnalysis {
     coversCargoId?: string;
   }[];
   /**
-   * Almoços reescalonados para não deixar cargo obrigatório descoberto.
-   * Persistidos como customShift (só muda lunchStart/lunchEnd).
+   * Relatório de almoço do dia (somente leitura — não altera horários).
+   * Quantas pessoas almoçam juntas e se cargos obrigatórios ficam descobertos.
    */
-  autoLunchAdjustments?: {
-    empId: string;
-    shift: ShiftWindow;
-  }[];
+  lunchReport?: LunchCoverageReport;
+}
+
+export interface LunchOverlapInterval {
+  startMin: number;
+  endMin: number;
+  label: string;
+  peopleCount: number;
+  names: string[];
+}
+
+export interface LunchCoverageRisk {
+  cargoName: string;
+  intervals: GapInterval[];
+  /** Nomes de quem está em almoço nesses intervalos */
+  atLunchNames: string[];
+}
+
+export interface LunchCoverageReport {
+  /** Máximo de pessoas em almoço ao mesmo tempo */
+  peakAtLunch: number;
+  /** Intervalos com 2+ pessoas almoçando juntos */
+  concurrentLunches: LunchOverlapInterval[];
+  /** Cargos obrigatórios descobertos durante almoço (intercorrência) */
+  coverageRisks: LunchCoverageRisk[];
+  /** Há risco de faltar função obrigatória no almoço */
+  hasIntercorrencia: boolean;
 }
 
 export interface ScenarioCostSummary {

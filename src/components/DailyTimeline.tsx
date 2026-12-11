@@ -293,22 +293,6 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
               <Clock className="w-3 h-3 text-orange-600" />
               Almoço deixa {la.cargoName} descoberto:{' '}
               {la.intervals.map((i) => i.label).join(' · ')}
-              <button
-                type="button"
-                onClick={() =>
-                  onQuickCoverPj({
-                    day: analysis.day,
-                    startMin: la.intervals[0]?.startMin ?? 12 * 60,
-                    endMin:
-                      la.intervals[la.intervals.length - 1]?.endMin ??
-                      14 * 60,
-                    reason: `Almoço sem cobertura de ${la.cargoName}`,
-                  })
-                }
-                className="ml-1 px-1.5 py-0.5 rounded bg-orange-700 text-white hover:bg-orange-800 text-[10px] font-bold transition-colors"
-              >
-                + Cobrir com PJ
-              </button>
             </span>
           ))}
 
@@ -364,6 +348,97 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Relatório de almoço — só leitura, não altera horários */}
+      {analysis.lunchReport && (
+        <div
+          className={`rounded-xl border p-3 ${
+            analysis.lunchReport.hasIntercorrencia
+              ? 'border-orange-300 bg-orange-50/80'
+              : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                Almoço do dia
+              </div>
+              <div className="text-sm font-bold text-slate-800">
+                Pico de {analysis.lunchReport.peakAtLunch} pessoa
+                {analysis.lunchReport.peakAtLunch === 1 ? '' : 's'} em almoço
+              </div>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                analysis.lunchReport.hasIntercorrencia
+                  ? 'bg-orange-600 text-white'
+                  : 'bg-emerald-100 text-emerald-800'
+              }`}
+            >
+              {analysis.lunchReport.hasIntercorrencia
+                ? 'Intercorrência / risco de falta'
+                : 'Sem falta de cargo no almoço'}
+            </span>
+          </div>
+
+          {analysis.lunchReport.concurrentLunches.length > 0 && (
+            <div className="space-y-1 mb-2">
+              <div className="text-[11px] font-semibold text-slate-600">
+                Quem almoça junto
+              </div>
+              {analysis.lunchReport.concurrentLunches.map((iv) => (
+                <div
+                  key={`${iv.label}-${iv.peopleCount}`}
+                  className="text-[11px] text-slate-700 flex flex-wrap gap-x-1.5"
+                >
+                  <span className="font-mono font-semibold text-slate-900">
+                    {iv.label}
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span>
+                    {iv.peopleCount} pessoa{iv.peopleCount === 1 ? '' : 's'}
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span>{iv.names.join(', ')}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {analysis.lunchReport.coverageRisks.length > 0 ? (
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold text-orange-800">
+                Cargos obrigatórios descobertos no almoço
+              </div>
+              {analysis.lunchReport.coverageRisks.map((r) => (
+                <div
+                  key={r.cargoName}
+                  className="text-[11px] text-orange-950 flex flex-wrap gap-x-1.5"
+                >
+                  <span className="font-bold">{r.cargoName}</span>
+                  <span className="text-orange-400">·</span>
+                  <span>
+                    {r.intervals.map((i) => i.label).join(' · ')}
+                  </span>
+                  {r.atLunchNames.length > 0 && (
+                    <>
+                      <span className="text-orange-400">·</span>
+                      <span className="text-orange-800/80">
+                        em almoço: {r.atLunchNames.join(', ')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">
+              Nenhuma função obrigatória fica sem cobertura só por causa do
+              almoço neste dia.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Role Groups Timeline */}
       <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 select-none">
