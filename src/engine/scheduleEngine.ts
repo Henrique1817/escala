@@ -12,7 +12,6 @@ import {
   ShiftWindow,
   StoreConfig,
   isFiveByTwoMode,
-  isNineHourFiveByTwo,
 } from '../types/schedule';
 import {
   formatMinutesToTime,
