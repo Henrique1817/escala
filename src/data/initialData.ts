@@ -10,7 +10,7 @@ import {
  * Suba este número para republicar a equipe no link
  * (substitui cache local do demo antigo).
  */
-export const DATA_SEED_VERSION = 7;
+export const DATA_SEED_VERSION = 8;
 
 export const INITIAL_STORE: StoreConfig = {
   id: 'store-1',
@@ -138,7 +138,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     salary: 2250,
     cltChargesPct: 0,
     current6x1: { ...morningShift, restDayOfWeek: 0 },
-    restDays5x2: [0, 2],
+    restDays5x2: [0, 1],
     restMode: 'rotativa',
     shiftCode: '1',
     turno: 'manha',
@@ -153,7 +153,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     salary: 2250,
     cltChargesPct: 0,
     current6x1: { ...morningShift, restDayOfWeek: 3 },
-    restDays5x2: [0, 3],
+    restDays5x2: [0, 2],
     restMode: 'rotativa',
     shiftCode: '1',
     turno: 'manha',
@@ -265,7 +265,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     salary: 2250,
     cltChargesPct: 0,
     current6x1: { ...afternoonShift, restDayOfWeek: 1 },
-    restDays5x2: [0, 3],
+    // Outra semente que a Letícia (balconistas nunca folgam no mesmo dia)
+    restDays5x2: [0, 5],
     restMode: 'rotativa',
     shiftCode: '2',
     turno: 'tarde',

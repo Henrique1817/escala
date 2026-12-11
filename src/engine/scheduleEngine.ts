@@ -69,10 +69,78 @@ export function circularMonSatDistance(
   return Math.min(d, n - d);
 }
 
+function eligibleForSecondRest(emp: Employee): boolean {
+  return !(emp.contractType === 'PJ' && emp.pjNoFixedSchedule);
+}
+
 /**
- * Reposiciona a 2ª folga (domingo continua fixo) para que, no mesmo setor,
- * as folgas fiquem com pelo menos 2 dias de espaçamento (ex.: Atendente 1 Seg,
- * Atendente 2 Qua). Não altera cargo/equipe.
+ * Atribui 2ªs folgas a um grupo com dias únicos (hard) e preferência de gap.
+ */
+function assignUniqueSecondRestsInGroup(
+  group: Employee[],
+  preferredById: Map<string, number> | undefined,
+  mode: ScheduleMode,
+  assigned: Map<string, number>,
+  options: { hardUnique: boolean; preferGap: number }
+): void {
+  const pool = getSecondRestDayPool(mode);
+  if (group.length === 0) return;
+
+  if (group.length === 1) {
+    const only = group[0];
+    const pref = clampSecondRestDay(
+      preferredById?.get(only.id) ??
+        normalizeRestDays5x2(only.restDays5x2, mode)[1],
+      mode
+    );
+    assigned.set(only.id, pref);
+    return;
+  }
+
+  const sorted = [...group].sort((a, b) =>
+    a.name.localeCompare(b.name, 'pt-BR')
+  );
+  const used: number[] = [];
+
+  for (const emp of sorted) {
+    const preferredRaw =
+      preferredById?.get(emp.id) ??
+      normalizeRestDays5x2(emp.restDays5x2, mode)[1];
+    const preferred = pool.includes(preferredRaw)
+      ? preferredRaw
+      : (pool[1] ?? 2);
+
+    let best = preferred;
+    let bestScore = -Infinity;
+
+    for (const day of pool) {
+      const sameDay = used.includes(day);
+      if (options.hardUnique && sameDay) continue;
+
+      const gaps = used.map((u) => circularMonSatDistance(day, u, pool));
+      const minGap = gaps.length ? Math.min(...gaps) : options.preferGap;
+      const preferredBonus = day === preferred ? 3 : 0;
+      const score =
+        (sameDay ? -5000 : 0) +
+        (minGap >= options.preferGap ? 1000 : 0) +
+        minGap * 20 +
+        preferredBonus;
+      if (score > bestScore) {
+        bestScore = score;
+        best = day;
+      }
+    }
+
+    used.push(best);
+    assigned.set(emp.id, best);
+  }
+}
+
+/**
+ * Reposiciona a 2ª folga (domingo fixo):
+ * 1) MESMO CARGO — dias distintos (hard). Balconistas nunca folgam no mesmo dia.
+ * 2) MESMO SETOR — espaçamento preferencial ≥ 2 dias, sem quebrar a unicidade do cargo.
+ * Não altera cargo/equipe.
  */
 export function enforceSetorSecondRestSpacing(
   employees: Employee[],
@@ -80,58 +148,83 @@ export function enforceSetorSecondRestSpacing(
   mode: ScheduleMode = '5x2'
 ): Employee[] {
   const pool = getSecondRestDayPool(mode);
+  const assigned = new Map<string, number>();
+
+  const byCargo = new Map<string, Employee[]>();
+  for (const emp of employees) {
+    if (!eligibleForSecondRest(emp)) continue;
+    const list = byCargo.get(emp.cargoId) ?? [];
+    list.push(emp);
+    byCargo.set(emp.cargoId, list);
+  }
+
+  // 1) Cargo: nunca o mesmo dia (ex.: 2 balconistas)
+  for (const [, group] of byCargo) {
+    assignUniqueSecondRestsInGroup(group, preferredById, mode, assigned, {
+      hardUnique: true,
+      preferGap: SECOND_REST_SETOR_GAP,
+    });
+  }
+
+  // 2) Setor: tenta gap ≥ 2 sem colidir com colegas do mesmo cargo
   const bySetor = new Map<string, Employee[]>();
   for (const emp of employees) {
-    if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) continue;
+    if (!eligibleForSecondRest(emp)) continue;
     const list = bySetor.get(emp.setorId) ?? [];
     list.push(emp);
     bySetor.set(emp.setorId, list);
   }
 
-  const assigned = new Map<string, number>();
-
   for (const [, group] of bySetor) {
-    if (group.length <= 1) {
-      const only = group[0];
-      const pref = clampSecondRestDay(
-        preferredById?.get(only.id) ??
-          normalizeRestDays5x2(only.restDays5x2, mode)[1],
-        mode
-      );
-      assigned.set(only.id, pref);
-      continue;
-    }
-
+    if (group.length <= 1) continue;
     const sorted = [...group].sort((a, b) =>
       a.name.localeCompare(b.name, 'pt-BR')
     );
-    const used: number[] = [];
 
     for (const emp of sorted) {
+      const current = assigned.get(emp.id);
+      if (current == null) continue;
+
+      const cargoMates = new Set(
+        (byCargo.get(emp.cargoId) ?? [])
+          .filter((e) => e.id !== emp.id)
+          .map((e) => assigned.get(e.id))
+          .filter((d): d is number => d != null)
+      );
+      const setorOthers = sorted
+        .filter((e) => e.id !== emp.id)
+        .map((e) => assigned.get(e.id))
+        .filter((d): d is number => d != null);
+
       const preferredRaw =
         preferredById?.get(emp.id) ??
         normalizeRestDays5x2(emp.restDays5x2, mode)[1];
-      const preferred = pool.includes(preferredRaw) ? preferredRaw : pool[1] ?? 2;
+      const preferred = pool.includes(preferredRaw)
+        ? preferredRaw
+        : (pool[1] ?? 2);
 
-      let best = preferred;
+      let best = current;
       let bestScore = -Infinity;
 
       for (const day of pool) {
-        const gaps = used.map((u) => circularMonSatDistance(day, u, pool));
-        const minGap = gaps.length ? Math.min(...gaps) : SECOND_REST_SETOR_GAP;
-        const preferredBonus = day === preferred ? 3 : 0;
-        // Prioriza gap ≥ 2; depois maximiza o menor gap; depois mantém preferência
+        if (cargoMates.has(day)) continue; // hard: não igualar cargo
+        const gaps = setorOthers.map((u) =>
+          circularMonSatDistance(day, u, pool)
+        );
+        const minGap = gaps.length
+          ? Math.min(...gaps)
+          : SECOND_REST_SETOR_GAP;
         const score =
           (minGap >= SECOND_REST_SETOR_GAP ? 1000 : 0) +
           minGap * 20 +
-          preferredBonus;
+          (day === preferred ? 3 : 0) +
+          (day === current ? 1 : 0);
         if (score > bestScore) {
           bestScore = score;
           best = day;
         }
       }
 
-      used.push(best);
       assigned.set(emp.id, best);
     }
   }
@@ -141,14 +234,12 @@ export function enforceSetorSecondRestSpacing(
     if (day == null) return emp;
     return {
       ...emp,
-      // Nunca altera cargo/setor/nome aqui
       id: emp.id,
       name: emp.name,
       cargoId: emp.cargoId,
       setorId: emp.setorId,
       restDays5x2: [0, day] as [number, number],
       restMode: 'rotativa' as const,
-      // Mantém horário 6x1 intacto; só a 2ª folga 5x2 muda
       current6x1: { ...emp.current6x1 },
     };
   });

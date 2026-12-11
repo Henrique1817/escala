@@ -61,6 +61,7 @@ function buildPrompt(payload: unknown): string {
 - Sábado NÃO é 2ª folga nos modos 5x2 (8h24 e 9h).${nineHour ? '\n- No modo 9h o sábado SEMPRE trabalha 6h (sem almoço).' : ''}
 - No MESMO SETOR, as sementes de 2ª folga devem ter espaçamento de pelo menos 2 dias (circular Seg–Sex).
   Ex.: Atendente 1 semente Seg(1) → Atendente 2 semente Qua(3) ou Qui(4), nunca Ter(2).
+- PROIBIDO: duas pessoas do MESMO CARGO (ex.: 2 balconistas) com o mesmo secondRestDay.
 - As folgas devem ser as mesmas no modo 8h24 e no modo 9h.`;
 
   return `Você é um especialista em escala de farmácia (Brasil), regime 5x2${nineHour ? ' com jornada de 9h' : ''}.

@@ -32,6 +32,7 @@ import {
   analyzeDay,
   calculateScenarioSummaries,
   defaultPjCanCoverCargoIds,
+  enforceSetorSecondRestSpacing,
   getMultiCoverCargoIds,
   getWorkedMinutes,
   isFarmaceuticoEmployee,
@@ -66,6 +67,7 @@ import {
 
 const STORAGE_KEY = `simulador_escala_5x2_v${DATA_SEED_VERSION}`;
 const LEGACY_STORAGE_KEYS = [
+  'simulador_escala_5x2_v7',
   'simulador_escala_5x2_v6',
   'simulador_escala_5x2_v5',
   'simulador_escala_5x2_v4',
@@ -181,15 +183,18 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     return next;
   });
 
+  // Mesmo cargo nunca folga no mesmo dia (ex.: balconistas); setor com gap ≥ 2
+  const spaced = enforceSetorSecondRestSpacing(employees);
+
   // Mantém só overrides de quem ainda existe na equipe (não traz funcionários antigos)
-  const alive = new Set(employees.map((e) => e.id));
+  const alive = new Set(spaced.map((e) => e.id));
   const overrides: DayOverridesMap = {};
   for (const [empId, days] of Object.entries(snapshot.overrides || {})) {
     if (!alive.has(empId)) continue;
     overrides[empId] = days;
   }
 
-  return { ...snapshot, store, cargos, employees, overrides };
+  return { ...snapshot, store, cargos, employees: spaced, overrides };
 }
 
 function parseStoredSnapshot(raw: string | null): AppSnapshot | null {
