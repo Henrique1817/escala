@@ -16,6 +16,7 @@ import {
   ScheduleMode,
   ShiftWindow,
   StoreConfig,
+  WorkTurno,
 } from '../types/schedule';
 import {
   MONTH_NAMES,
@@ -25,7 +26,33 @@ import {
   parseTimeToMinutes,
 } from '../utils/time';
 import { getWorkedMinutes } from '../engine/scheduleEngine';
+import { inferTurnoFromShift } from '../engine/aiSchedule';
 import { QuickPjCoverRequest } from './QuickPjCoverModal';
+
+/** Cores das barras = turno (não cargo) */
+const TURNO_BAR: Record<
+  WorkTurno,
+  { fill: string; border: string; label: string }
+> = {
+  manha: { fill: '#EAB30855', border: '#CA8A04', label: 'Manhã' },
+  intermediario: { fill: '#3B82F655', border: '#2563EB', label: 'Intermediário' },
+  tarde: { fill: '#10B98155', border: '#059669', label: 'Tarde' },
+};
+
+function resolveBarTurno(
+  emp: Employee,
+  shift: ShiftWindow | null,
+  store: StoreConfig
+): WorkTurno {
+  // Preferência do cadastro; senão infere pelo horário do dia
+  if (emp.turno) return emp.turno;
+  if (!shift?.start) return 'manha';
+  const startMin = parseTimeToMinutes(shift.start);
+  // Tarde típica entra ~11:30+ (fecha a loja); intermediário ~09:30–11:00
+  if (startMin >= 11 * 60) return 'tarde';
+  if (startMin >= 9 * 60 + 30) return 'intermediario';
+  return inferTurnoFromShift(shift.start, store);
+}
 
 interface DailyTimelineProps {
   year: number;
@@ -70,7 +97,7 @@ interface DragState {
 export const DailyTimeline: React.FC<DailyTimelineProps> = ({
   monthIndex,
   analysis,
-  store: _store,
+  store,
   cargos,
   selectedSetorId,
   mode,
@@ -302,9 +329,24 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
           })()}
         </div>
 
-        <span className="text-[11px] text-slate-400 font-medium">
-          Dica: arraste a barra para mover o turno ou as bordas para ajustar entrada/saída
-        </span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 font-medium">
+          <span className="text-slate-400">Cores = turno:</span>
+          {(Object.keys(TURNO_BAR) as WorkTurno[]).map((key) => (
+            <span key={key} className="inline-flex items-center gap-1.5">
+              <span
+                className="w-3 h-2.5 rounded-sm border"
+                style={{
+                  backgroundColor: TURNO_BAR[key].fill,
+                  borderColor: TURNO_BAR[key].border,
+                }}
+              />
+              {TURNO_BAR[key].label}
+            </span>
+          ))}
+          <span className="text-slate-400 hidden sm:inline">
+            · arraste a barra ou as bordas para ajustar
+          </span>
+        </div>
       </div>
 
       {/* Role Groups Timeline */}
@@ -526,6 +568,12 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                                 const b2Width = pct(eMin) - b2Left;
 
                                 const canDrag = !emp.isSimulatedHire;
+                                const barTurno = resolveBarTurno(
+                                  emp,
+                                  activeShift,
+                                  store
+                                );
+                                const barColors = TURNO_BAR[barTurno];
 
                                 return (
                                   <>
@@ -545,10 +593,10 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                                       style={{
                                         left: `${b1Left}%`,
                                         width: `${Math.max(2, b1Width)}%`,
-                                        backgroundColor: `${cargo.color}55`,
+                                        backgroundColor: barColors.fill,
                                         borderColor: isDraggingThis
                                           ? '#2563EB'
-                                          : cargo.color,
+                                          : barColors.border,
                                       }}
                                       className={`absolute top-0.5 h-5 rounded-md border flex items-center px-1.5 text-[10px] font-semibold text-slate-800 whitespace-nowrap overflow-hidden ${
                                         canDrag
@@ -627,10 +675,10 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                                           style={{
                                             left: `${b2Left}%`,
                                             width: `${Math.max(2, b2Width)}%`,
-                                            backgroundColor: `${cargo.color}55`,
+                                            backgroundColor: barColors.fill,
                                             borderColor: isDraggingThis
                                               ? '#2563EB'
-                                              : cargo.color,
+                                              : barColors.border,
                                           }}
                                           className={`absolute top-0.5 h-5 rounded-md border flex items-center px-2 text-[10px] font-semibold text-slate-800 whitespace-nowrap overflow-hidden ${
                                             canDrag
