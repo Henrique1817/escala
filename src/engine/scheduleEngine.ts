@@ -759,6 +759,146 @@ function isEmployeeWorkingAtMinute(
   return true;
 }
 
+function lunchWindowOf(
+  shift: ShiftWindow
+): { start: number; end: number; dur: number } | null {
+  if (!shift.lunchStart || !shift.lunchEnd) return null;
+  const start = parseTimeToMinutes(shift.lunchStart);
+  const end = parseTimeToMinutes(shift.lunchEnd);
+  if (end <= start) return null;
+  return { start, end, dur: end - start };
+}
+
+/**
+ * Reposiciona almoços para que cargos obrigatórios não fiquem sem cobertura
+ * enquanto alguém almoça. Não mexe em entrada/saída — só lunchStart/lunchEnd.
+ */
+export function staggerLunchesForRequiredCargos(params: {
+  schedules: DayEmployeeSchedule[];
+  cargos: Cargo[];
+  openMin: number;
+  closeMin: number;
+}): {
+  schedules: DayEmployeeSchedule[];
+  adjustments: { empId: string; shift: ShiftWindow }[];
+} {
+  const { schedules, cargos, openMin, closeMin } = params;
+  const next = schedules.map((s) => ({
+    ...s,
+    shift: s.shift ? { ...s.shift } : null,
+  }));
+  const adjustments: { empId: string; shift: ShiftWindow }[] = [];
+  const step = 10;
+
+  const coverageAt = (cargoId: string, m: number, ignoreEmpId?: string) =>
+    next.filter(
+      (s) =>
+        s.employee.id !== ignoreEmpId &&
+        countsForCargo(s, cargoId, cargos) &&
+        isEmployeePresentOnDay(s) &&
+        s.shift &&
+        isEmployeeWorkingAtMinute(s.shift, m)
+    ).length;
+
+  for (const cargo of cargos) {
+    if (!cargo.requiredWhileOpen && getRequiredDailyMin(cargo) <= 0) continue;
+    const need = Math.max(
+      1,
+      cargo.minPerHour || 1,
+      getRequiredDailyMin(cargo)
+    );
+
+    const workers = next
+      .filter(
+        (s) =>
+          !s.isOff &&
+          s.shift &&
+          countsForCargo(s, cargo.id, cargos) &&
+          lunchWindowOf(s.shift)
+      )
+      .sort((a, b) => a.employee.name.localeCompare(b.employee.name, 'pt-BR'));
+
+    if (workers.length <= 1) continue;
+
+    // 1ª pessoa mantém almoço; demais são deslocadas se gerarem buraco
+    for (let i = 1; i < workers.length; i++) {
+      const s = workers[i];
+      const shift = s.shift!;
+      const lunch = lunchWindowOf(shift);
+      if (!lunch) continue;
+
+      const causesGap = () => {
+        for (let m = lunch!.start; m < lunch!.end; m += step) {
+          if (coverageAt(cargo.id, m, s.employee.id) < need) return true;
+        }
+        return false;
+      };
+
+      if (!causesGap()) continue;
+
+      const shiftStart = parseTimeToMinutes(shift.start);
+      const shiftEnd = parseTimeToMinutes(shift.end);
+      const earliest = Math.max(shiftStart + 60, openMin + 60, 11 * 60);
+      const latest = Math.min(shiftEnd - lunch.dur - 30, closeMin - 60, 17 * 60 + 30);
+      if (latest < earliest) continue;
+
+      let bestStart = lunch.start;
+      let bestScore = -Infinity;
+
+      // Tenta slots a cada 15 min; prioriza não criar buraco e manter perto do original
+      for (let cand = earliest; cand <= latest; cand += 15) {
+        const candEnd = cand + lunch.dur;
+        let gapMins = 0;
+        for (let m = cand; m < candEnd; m += step) {
+          if (coverageAt(cargo.id, m, s.employee.id) < need) gapMins += step;
+        }
+        const nearBonus = -Math.abs(cand - lunch.start) / 30;
+        const score = (gapMins === 0 ? 1000 : 0) - gapMins + nearBonus;
+        if (score > bestScore) {
+          bestScore = score;
+          bestStart = cand;
+        }
+      }
+
+      if (bestStart === lunch.start && causesGap()) {
+        // Empurra para logo após o almoço de alguém que cobre o mesmo cargo
+        const others = workers
+          .filter((w) => w.employee.id !== s.employee.id && w.shift)
+          .map((w) => lunchWindowOf(w.shift!))
+          .filter((w): w is { start: number; end: number; dur: number } => !!w)
+          .sort((a, b) => a.end - b.end);
+        for (const o of others) {
+          const cand = Math.min(latest, Math.max(earliest, o.end));
+          if (cand + lunch.dur <= shiftEnd) {
+            bestStart = cand;
+            break;
+          }
+        }
+      }
+
+      if (bestStart === lunch.start) continue;
+
+      const newShift: ShiftWindow = {
+        ...shift,
+        lunchStart: formatMinutesToTime(bestStart),
+        lunchEnd: formatMinutesToTime(bestStart + lunch.dur),
+      };
+      const idx = next.findIndex((x) => x.employee.id === s.employee.id);
+      if (idx < 0) continue;
+      next[idx] = {
+        ...next[idx],
+        shift: newShift,
+        workedMinutes: getWorkedMinutes(newShift),
+      };
+      // Atualiza referência no array workers
+      workers[i] = next[idx];
+      adjustments.push({ empId: s.employee.id, shift: newShift });
+    }
+  }
+
+  return { schedules: next, adjustments };
+}
+
 function mergeMinuteGaps(minutes: number[], step: number): GapInterval[] {
   if (minutes.length === 0) return [];
   const intervals: GapInterval[] = [];
@@ -1086,6 +1226,30 @@ export function analyzeDay(params: {
   });
   schedules = autoPj.schedules;
 
+  // Escalonar almoços: cargos obrigatórios não podem ficar descobertos
+  const lunchFix = staggerLunchesForRequiredCargos({
+    schedules,
+    cargos,
+    openMin,
+    closeMin,
+  });
+  schedules = lunchFix.schedules;
+
+  // Segunda passagem de PJ: cobre buracos que restaram (ex.: 1 só no cargo almoçando)
+  const autoPjAfterLunch = autoCoverGapsWithFreePjs({
+    schedules,
+    cargos,
+    overrides,
+    day,
+    openMin,
+    closeMin,
+  });
+  schedules = autoPjAfterLunch.schedules;
+  const autoPjAssignments = [
+    ...autoPj.assignments,
+    ...autoPjAfterLunch.assignments,
+  ];
+
   // Análise minuto a minuto (passo de 10 min) durante horário efetivo da loja
   const step = 10;
 
@@ -1096,8 +1260,11 @@ export function analyzeDay(params: {
   cargos.forEach((c) => {
     if (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) {
       criticalGapsMap[c.id] = [];
+      // Todo cargo obrigatório alerta almoço descoberto (não só farmacêutico)
+      lunchAloneMap[c.id] = [];
+    } else if (c.alertLunchWithoutCover) {
+      lunchAloneMap[c.id] = [];
     }
-    if (c.alertLunchWithoutCover) lunchAloneMap[c.id] = [];
   });
 
   // Se loja fecha no domingo? (Opcional: mantemos loja aberta todos os dias exceto se user configurar, igual farmácia nas imagens)
@@ -1137,7 +1304,8 @@ export function analyzeDay(params: {
       if (need <= 0) continue;
       const count = byCargoAtM[c.id] || 0;
       if (count < need) {
-        // Almoço do próprio cargo (ou de quem está cobrindo) → alerta de almoço, não "loja sem cargo"
+        // Cargo obrigatório descoberto = buraco crítico (mesmo se for almoço).
+        // lunchAlone fica como alerta extra de UX quando alguém do cargo está almoçando.
         const someoneAtLunch = schedules.some((s) => {
           if (!countsForCargo(s, c.id, cargos) || s.isOff || !s.shift)
             return false;
@@ -1150,7 +1318,8 @@ export function analyzeDay(params: {
         if (someoneAtLunch) {
           if (!lunchAloneMap[c.id]) lunchAloneMap[c.id] = [];
           lunchAloneMap[c.id].push(m);
-        } else if (criticalGapsMap[c.id]) {
+        }
+        if (criticalGapsMap[c.id]) {
           criticalGapsMap[c.id].push(m);
         }
       }
@@ -1229,7 +1398,8 @@ export function analyzeDay(params: {
     lunchAloneAlerts,
     alertCount,
     peakPeople,
-    autoPjAssignments: autoPj.assignments,
+    autoPjAssignments,
+    autoLunchAdjustments: lunchFix.adjustments,
   };
 }
 

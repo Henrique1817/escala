@@ -288,11 +288,27 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
           {analysis.lunchAloneAlerts.map((la) => (
             <span
               key={la.cargoName}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-orange-50 text-orange-900 border border-orange-200"
             >
-              <Clock className="w-3 h-3 text-slate-500" />
-              Almoço sem outro {la.cargoName.toLowerCase()}:{' '}
+              <Clock className="w-3 h-3 text-orange-600" />
+              Almoço deixa {la.cargoName} descoberto:{' '}
               {la.intervals.map((i) => i.label).join(' · ')}
+              <button
+                type="button"
+                onClick={() =>
+                  onQuickCoverPj({
+                    day: analysis.day,
+                    startMin: la.intervals[0]?.startMin ?? 12 * 60,
+                    endMin:
+                      la.intervals[la.intervals.length - 1]?.endMin ??
+                      14 * 60,
+                    reason: `Almoço sem cobertura de ${la.cargoName}`,
+                  })
+                }
+                className="ml-1 px-1.5 py-0.5 rounded bg-orange-700 text-white hover:bg-orange-800 text-[10px] font-bold transition-colors"
+              >
+                + Cobrir com PJ
+              </button>
             </span>
           ))}
 

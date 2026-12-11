@@ -70,6 +70,7 @@ export const INITIAL_CARGOS: Cargo[] = [
     requiredWhileOpen: true,
     minPerHour: 1,
     requiredDailyMin: 1,
+    alertLunchWithoutCover: true,
   },
   {
     id: 'cargo-atendente',
@@ -79,6 +80,7 @@ export const INITIAL_CARGOS: Cargo[] = [
     requiredWhileOpen: true,
     minPerHour: 1,
     requiredDailyMin: 1,
+    alertLunchWithoutCover: true,
   },
   {
     id: 'cargo-caixa',
@@ -87,6 +89,7 @@ export const INITIAL_CARGOS: Cargo[] = [
     color: '#FB923C',
     requiredWhileOpen: true,
     minPerHour: 1,
+    alertLunchWithoutCover: true,
   },
   {
     id: 'cargo-farma',

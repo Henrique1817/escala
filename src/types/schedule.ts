@@ -183,6 +183,14 @@ export interface DayAnalysis {
     shift: ShiftWindow;
     coversCargoId?: string;
   }[];
+  /**
+   * Almoços reescalonados para não deixar cargo obrigatório descoberto.
+   * Persistidos como customShift (só muda lunchStart/lunchEnd).
+   */
+  autoLunchAdjustments?: {
+    empId: string;
+    shift: ShiftWindow;
+  }[];
 }
 
 export interface ScenarioCostSummary {

@@ -460,6 +460,7 @@ export function buildAiSchedulePromptPayload(params: {
         'INTERMEDIÁRIO: a 2ª folga NÃO pode ser no mesmo dia do Atendente 1 — ele cobre a lacuna do Atendente 1.',
         `Defina a 2ª folga SEED (seg–sex, 1–5) com espaçamento de pelo menos ${SECOND_REST_SETOR_GAP} dias entre pessoas do MESMO SETOR. Essa semente ROTACIONA a cada semana (não é folga fixa).`,
         'PROIBIDO: duas pessoas do MESMO CARGO (ex.: 2 balconistas) com o mesmo secondRestDay — nunca folgam no mesmo dia.',
+        'ALMOÇO: pessoas do MESMO cargo obrigatório NÃO podem almoçar no mesmo horário — a loja não pode ficar descoberta (manhã ~12h, intermediário ~14h, tarde ~16h).',
         'Domingo é sempre folga. Sábado NÃO é 2ª folga (nos dois modos 5x2).',
         'As folgas devem ser as mesmas no modo 8h24 e no modo 9h (mesma semente Seg–Sex + rotação).',
         'PROIBIDO: alterar cargo, setor, nome ou contrato; inventar ou remover funcionários; devolver IDs que não estão na lista.',
