@@ -12,6 +12,7 @@ import {
   StoreConfig,
 } from './types/schedule';
 import {
+  DATA_SEED_VERSION,
   INITIAL_CARGOS,
   INITIAL_EMPLOYEES,
   INITIAL_OVERRIDES,
@@ -63,7 +64,13 @@ import {
   QuickPjCoverRequest,
 } from './components/QuickPjCoverModal';
 
-const STORAGE_KEY = 'simulador_escala_5x2_v5';
+const STORAGE_KEY = `simulador_escala_5x2_v${DATA_SEED_VERSION}`;
+const LEGACY_STORAGE_KEYS = [
+  'simulador_escala_5x2_v6',
+  'simulador_escala_5x2_v5',
+  'simulador_escala_5x2_v4',
+  'simulador_escala_5x2_v3',
+];
 
 interface AppSnapshot {
   store: StoreConfig;
@@ -71,6 +78,32 @@ interface AppSnapshot {
   cargos: Cargo[];
   employees: Employee[];
   overrides: DayOverridesMap;
+  seedVersion?: number;
+}
+
+/** Demo antigo (Bela Vista / João Vito) — não reaproveitar no link. */
+function isLegacyDemoSnapshot(snapshot: {
+  store?: StoreConfig;
+  employees?: Employee[];
+}): boolean {
+  const storeName = snapshot.store?.name ?? '';
+  if (/bela\s*vista/i.test(storeName)) return true;
+  const names = (snapshot.employees ?? []).map((e) => e.name.toLowerCase());
+  return (
+    names.some((n) => n.includes('joão vito') || n.includes('joao vito')) ||
+    names.some((n) => n.includes('fabio homsl'))
+  );
+}
+
+function buildSeedSnapshot(): AppSnapshot {
+  return {
+    seedVersion: DATA_SEED_VERSION,
+    store: INITIAL_STORE,
+    setores: INITIAL_SETORES,
+    cargos: INITIAL_CARGOS,
+    employees: INITIAL_EMPLOYEES,
+    overrides: INITIAL_OVERRIDES,
+  };
 }
 
 function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
@@ -159,28 +192,62 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
   return { ...snapshot, store, cargos, employees, overrides };
 }
 
+function parseStoredSnapshot(raw: string | null): AppSnapshot | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (
+      parsed?.store &&
+      parsed?.setores &&
+      parsed?.cargos &&
+      Array.isArray(parsed?.employees)
+    ) {
+      return parsed as AppSnapshot;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 function loadInitialSnapshot(): AppSnapshot {
   try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ||
-      localStorage.getItem('simulador_escala_5x2_v4') ||
-      localStorage.getItem('simulador_escala_5x2_v3');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed.store && parsed.setores && parsed.cargos && parsed.employees) {
-        return migrateEssentialDailyCargos(parsed);
-      }
+    // 1) Cache da semente atual (equipe Interativa publicada)
+    const current = parseStoredSnapshot(localStorage.getItem(STORAGE_KEY));
+    if (
+      current &&
+      current.seedVersion === DATA_SEED_VERSION &&
+      !isLegacyDemoSnapshot(current)
+    ) {
+      return migrateEssentialDailyCargos({
+        ...current,
+        seedVersion: DATA_SEED_VERSION,
+      });
+    }
+
+    // 2) Legados: prefira v6 (Interativa) e ignore o demo Bela Vista / João Vito
+    for (const key of LEGACY_STORAGE_KEYS) {
+      const legacy = parseStoredSnapshot(localStorage.getItem(key));
+      if (!legacy || isLegacyDemoSnapshot(legacy)) continue;
+      return migrateEssentialDailyCargos({
+        ...legacy,
+        seedVersion: DATA_SEED_VERSION,
+      });
     }
   } catch {
     // ignore corrupted storage
   }
-  return {
-    store: INITIAL_STORE,
-    setores: INITIAL_SETORES,
-    cargos: INITIAL_CARGOS,
-    employees: INITIAL_EMPLOYEES,
-    overrides: INITIAL_OVERRIDES,
-  };
+
+  // Limpa chaves antigas do demo para o link refletir a equipe publicada
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore
+  }
+
+  return buildSeedSnapshot();
 }
 
 export default function App() {
@@ -233,7 +300,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ store, setores, cargos, employees, overrides })
+      JSON.stringify({
+        seedVersion: DATA_SEED_VERSION,
+        store,
+        setores,
+        cargos,
+        employees,
+        overrides,
+      })
     );
   }, [store, setores, cargos, employees, overrides]);
 
