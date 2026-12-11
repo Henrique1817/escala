@@ -45,10 +45,15 @@ export const MON_FRI_DAYS = [1, 2, 3, 4, 5] as const;
 /** Distância mínima (circular) entre 2ªs folgas no mesmo setor. */
 export const SECOND_REST_SETOR_GAP = 2;
 
+/**
+ * Pool da 2ª folga 5x2: sempre Seg–Sex.
+ * Assim 8h24 e 9h compartilham as mesmas folgas rotativas;
+ * sábado nunca é 2ª folga (no 9h o sábado trabalha 6h; no 8h24 também não folga).
+ */
 export function getSecondRestDayPool(
-  mode?: ScheduleMode
+  _mode?: ScheduleMode
 ): readonly number[] {
-  return mode && isNineHourFiveByTwo(mode) ? MON_FRI_DAYS : MON_SAT_DAYS;
+  return MON_FRI_DAYS;
 }
 
 /** Distância circular entre dois dias no pool (ex.: Seg↔Qua = 2). */
@@ -143,6 +148,7 @@ export function enforceSetorSecondRestSpacing(
       cargoId: emp.cargoId,
       setorId: emp.setorId,
       restDays5x2: [0, day] as [number, number],
+      restMode: 'rotativa' as const,
       // Mantém horário 6x1 intacto; só a 2ª folga 5x2 muda
       current6x1: { ...emp.current6x1 },
     };
@@ -218,8 +224,8 @@ export function clampSecondRestDay(
 ): number {
   const pool = getSecondRestDayPool(mode);
   if (pool.includes(day)) return day;
-  // Sábado (6) no modo 9h → recua para sexta
-  if (isNineHourFiveByTwo(mode) && day === 6) return 5;
+  // Sábado (6) → sexta (mesma regra nos dois modos 5x2)
+  if (day === 6) return 5;
   return pool[1] ?? 2;
 }
 
@@ -883,7 +889,7 @@ export function analyzeDay(params: {
             : rest6;
         isOff = dayOfWeek === effectiveRest6x1;
       } else {
-        // 5x2 / 5x2_9h: domingo fixo + 1 folga rotativa (Mon–Sáb ou Mon–Sex)
+        // 5x2 / 5x2_9h: domingo fixo + 1 folga rotativa Seg–Sex (iguais nos dois modos)
         const rotating = getRotatingSecondRestDay(emp, weekIndex, mode);
         isOff = dayOfWeek === rotating;
       }
@@ -1346,7 +1352,7 @@ export function optimizeSchedule(params: {
       });
       const rest6 = rest6Order[0];
 
-      // 5x2: domingo fixo + 1 folga rotativa (Mon–Sáb ou Mon–Sex no 9h)
+      // 5x2: domingo fixo + 1 folga rotativa Seg–Sex (mesma nos modos 8h24 e 9h)
       const restPool = getSecondRestDayPool(mode);
       const rotatingOrder = [...restPool].sort((a, b) => {
         const coverPenaltyA =

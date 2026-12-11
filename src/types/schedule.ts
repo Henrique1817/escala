@@ -75,11 +75,12 @@ export interface Employee {
   /** Horário atual na escala 6x1 (usado para CLT e referência) */
   current6x1: Schedule6x1Config;
   /**
-   * Folgas 5x2: [domingoFixo=0, segundaFolga].
-   * Domingo é sempre folga (loja fechada). A segunda folga (1–6) rotaciona se restMode='rotativa'.
+   * Folgas 5x2: [domingoFixo=0, segundaFolgaSeed].
+   * Domingo é sempre folga (loja fechada). A 2ª folga (1–5 Seg–Sex) rotaciona
+   * se restMode='rotativa' — mesma regra/semente no 8h24 e no 9h.
    */
   restDays5x2: [number, number];
-  /** Segunda folga: 'rotativa' (avança Mon–Sáb a cada semana) ou 'fixa' */
+  /** Segunda folga: 'rotativa' (avança Seg–Sex a cada semana) ou 'fixa' */
   restMode?: 'rotativa' | 'fixa';
   /** Turno otimizado automaticamente para 5x2 (preserva o 6x1 original intacto) */
   optimizedShift5x2?: ShiftWindow;

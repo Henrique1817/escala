@@ -322,7 +322,8 @@ export function applyAiSchedulePlan(
       allowOvertime: emp.allowOvertime,
       turno,
       restDays5x2: [0, second] as [number, number],
-      restMode: 'fixa' as const,
+      // Folgas 5x2 sempre rotativas (mesma semente/espaçamento em 8h24 e 9h)
+      restMode: 'rotativa' as const,
       shiftCode: shiftCodeForBand(band),
       // 5x2 fica só em optimizedShift5x2 — NÃO apaga o horário 6x1 cadastrado
       optimizedShift5x2: weekday,
@@ -360,6 +361,7 @@ export function buildAiSchedulePromptPayload(params: {
   const dailyWorkMin = dailyWorkMinutesForMode(mode);
   const nineHour = isNineHourFiveByTwo(mode);
   const dailyLabel = nineHour ? '9h' : '8h24';
+  // Folgas iguais nos dois modos: 2ª folga só Seg–Sex, rotativa semanalmente
 
   const morningExample = buildBandShift('morning', store, false, dailyWorkMin);
   const midExample = buildBandShift('mid', store, false, dailyWorkMin);
@@ -393,7 +395,7 @@ export function buildAiSchedulePromptPayload(params: {
       ]
     : [
         `Cada funcionário trabalha exatamente ${dailyLabel} úteis por dia (42h/semana em 5 dias).`,
-        'A 2ª folga pode ser Seg–Sáb (1–6).',
+        'A 2ª folga é Seg–Sex (1–5) — igual ao modo 9h, para as folgas serem as mesmas nas duas escalas.',
       ];
 
   return {
@@ -411,9 +413,10 @@ export function buildAiSchedulePromptPayload(params: {
       saturdayClose: store.saturdayCloseTime ?? '20:00',
       sundayAlwaysOff: true,
       secondRestDayMin: 1,
-      secondRestDayMax: nineHour ? 5 : 6,
-      secondRestDayMustBeMondayToFriday: nineHour,
-      secondRestDayMustBeMondayToSaturday: !nineHour,
+      secondRestDayMax: 5,
+      secondRestIsRotating: true,
+      secondRestDayMustBeMondayToFriday: true,
+      secondRestDayMustBeMondayToSaturday: false,
       morning: {
         band: 'morning',
         lunchMinutes: LUNCH_MIN_BY_BAND.morning,
@@ -455,8 +458,9 @@ export function buildAiSchedulePromptPayload(params: {
         'Respeite o campo turno preferido do funcionário quando existir; só mude se for necessário para cobertura.',
         'INTERMEDIÁRIO: quem tem turnoPreferido=intermediario DEVE receber band=mid.',
         'INTERMEDIÁRIO: a 2ª folga NÃO pode ser no mesmo dia do Atendente 1 — ele cobre a lacuna do Atendente 1.',
-        `Defina a 2ª folga (${nineHour ? 'seg–sex' : 'seg–sáb'}) com espaçamento de pelo menos ${SECOND_REST_SETOR_GAP} dias entre pessoas do MESMO SETOR. Domingo continua fixo.`,
-        'Domingo é sempre folga.',
+        `Defina a 2ª folga SEED (seg–sex, 1–5) com espaçamento de pelo menos ${SECOND_REST_SETOR_GAP} dias entre pessoas do MESMO SETOR. Essa semente ROTACIONA a cada semana (não é folga fixa).`,
+        'Domingo é sempre folga. Sábado NÃO é 2ª folga (nos dois modos 5x2).',
+        'As folgas devem ser as mesmas no modo 8h24 e no modo 9h (mesma semente Seg–Sex + rotação).',
         'PROIBIDO: alterar cargo, setor, nome ou contrato; inventar ou remover funcionários; devolver IDs que não estão na lista.',
         'Só escolha band (morning/mid/afternoon), secondRestDay e horários canônicos para os employeeId já existentes.',
         `SÁBADO: jornada de exatamente ${SATURDAY_WORK_MINUTES} min (6h), sem almoço${nineHour ? ' — e nunca é dia de folga' : ''}.`,

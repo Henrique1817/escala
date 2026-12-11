@@ -20,7 +20,11 @@ import {
 } from './data/initialData';
 import {
   applyAiSchedulePlan,
+  bandFromTurno,
   buildAiSchedulePromptPayload,
+  buildBandShift,
+  dailyWorkMinutesForMode,
+  inferTurnoFromShift,
   type AiSchedulePlan,
 } from './engine/aiSchedule';
 import {
@@ -112,7 +116,8 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       cargoId: e.cargoId,
       setorId: e.setorId,
       restDays5x2: normalizeRestDays5x2(e.restDays5x2),
-      restMode: e.restMode ?? 'rotativa',
+      // 5x2: folgas sempre rotativas (iguais em 8h24 e 9h)
+      restMode: 'rotativa',
       turno,
     };
 
@@ -311,20 +316,90 @@ export default function App() {
     }
   }, [selectedDay, scheduleStartDay, daysInMonth]);
 
-  // No modo 9h a 2ª folga não pode ser sábado — normaliza a equipe ao trocar
+  // Ao trocar 5x2 ↔ 5x2_9h: recalcula turnos (8h24 ↔ 9h),
+  // força folgas rotativas e normaliza 2ª folga Seg–Sex (iguais nos dois modos)
   useEffect(() => {
-    if (!isNineHourFiveByTwo(mode)) return;
+    if (!isFiveByTwoMode(mode)) return;
+    const targetMin = dailyWorkMinutesForMode(mode);
+
     setEmployees((prev) => {
       let changed = false;
       const next = prev.map((e) => {
+        if (e.contractType === 'PJ' && e.pjNoFixedSchedule) {
+          const normalized = normalizeRestDays5x2(e.restDays5x2, mode);
+          const restOk =
+            normalized[1] === e.restDays5x2[1] && e.restMode === 'rotativa';
+          if (restOk) return e;
+          changed = true;
+          return {
+            ...e,
+            restDays5x2: normalized,
+            restMode: 'rotativa' as const,
+          };
+        }
+
         const normalized = normalizeRestDays5x2(e.restDays5x2, mode);
-        if (normalized[1] === e.restDays5x2[1]) return e;
+        const currentWorked = e.optimizedShift5x2
+          ? getWorkedMinutes(e.optimizedShift5x2)
+          : -1;
+        const needsRebuild = Math.abs(currentWorked - targetMin) > 5;
+        const restChanged =
+          normalized[1] !== e.restDays5x2[1] || e.restMode !== 'rotativa';
+
+        if (!needsRebuild && !restChanged) {
+          return e;
+        }
+
         changed = true;
-        return { ...e, restDays5x2: normalized };
+        const turno =
+          e.turno ?? inferTurnoFromShift(e.current6x1.start, store);
+        const band = bandFromTurno(turno);
+        const weekday = needsRebuild
+          ? buildBandShift(band, store, false, targetMin)
+          : e.optimizedShift5x2;
+
+        return {
+          ...e,
+          turno,
+          restDays5x2: normalized,
+          restMode: 'rotativa' as const,
+          optimizedShift5x2: weekday,
+        };
       });
       return changed ? next : prev;
     });
-  }, [mode]);
+
+    // Remove overrides de dia útil com jornada "errada" (ex.: 8h24 grudada no modo 9h)
+    setOverrides((prev) => {
+      let changed = false;
+      const next: DayOverridesMap = { ...prev };
+      for (const empId of Object.keys(prev)) {
+        const byDay = prev[empId];
+        if (!byDay) continue;
+        const dayMap = { ...byDay };
+        for (const dayKey of Object.keys(dayMap)) {
+          const day = Number(dayKey);
+          const ov = dayMap[day];
+          if (!ov?.customShift) continue;
+          const dow = new Date(year, monthIndex, day).getDay();
+          const isSatOrHol =
+            dow === 6 || (store.holidays ?? []).includes(day);
+          if (isSatOrHol) continue;
+          const worked = getWorkedMinutes(ov.customShift);
+          if (Math.abs(worked - targetMin) <= 5) continue;
+          changed = true;
+          const { customShift: _drop, ...rest } = ov;
+          if (Object.keys(rest).length === 0) {
+            delete dayMap[day];
+          } else {
+            dayMap[day] = rest;
+          }
+        }
+        next[empId] = dayMap;
+      }
+      return changed ? next : prev;
+    });
+  }, [mode, store.openTime, store.closeTime, store.holidays, year, monthIndex]);
 
   // Persiste alocações automáticas de PJ livre → some a falta sem clicar em "Cobrir com PJ"
   useEffect(() => {

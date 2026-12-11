@@ -15,8 +15,8 @@ export const aiPlanSchema = z.object({
     z.object({
       employeeId: z.string(),
       band: z.enum(['morning', 'afternoon', 'mid']),
-      // 1–6 no schema; o app clampa para 1–5 no modo 5x2_9h
-      secondRestDay: z.number().int().min(1).max(6),
+      // 2ª folga Seg–Sex (semente rotativa) — igual em 8h24 e 9h
+      secondRestDay: z.number().int().min(1).max(5),
       weekdayShift: shiftSchema,
       // OpenAI structured output exige todos os campos em required —
       // sábado de 6h é aplicado no app a partir do band, não deste campo.
@@ -45,7 +45,7 @@ function buildPrompt(payload: unknown): string {
   const dailyLabel = rules.dailyWorkedLabel ?? (nineHour ? '9h' : '8h24');
   const dailyMin =
     rules.dailyWorkedMinutesTarget ?? (nineHour ? 540 : 504);
-  const restMax = rules.secondRestDayMax ?? (nineHour ? 5 : 6);
+  const restMax = rules.secondRestDayMax ?? 5;
   const open = rules.storeOpen ?? '07:50';
   const close = rules.storeClose ?? '21:00';
 
@@ -54,17 +54,14 @@ function buildPrompt(payload: unknown): string {
 - Carga semanal: 4×9h + sábado 6h = 42h (a 2ª folga é um dia Seg–Sex).
 - PROIBIDO folgar no sábado: secondRestDay ∈ {1,2,3,4,5} apenas.`
     : `- Todo funcionário trabalha exatamente ${dailyLabel} ÚTEIS por dia (${dailyMin} min) → 42h/semana em 5 dias.
-- A 2ª folga pode ser Seg–Sáb: secondRestDay ∈ {1,2,3,4,5,6}.`;
+- A 2ª folga é Seg–Sex: secondRestDay ∈ {1,2,3,4,5} (igual ao modo 9h — folgas idênticas nas duas escalas).`;
 
-  const restBlock = nineHour
-    ? `- Domingo sempre folga (fixo).
-- Uma 2ª folga entre segunda(1) e sexta(5) — NUNCA sábado(6).
-- Sábado SEMPRE trabalha 6h (sem almoço).
-- No MESMO SETOR, as 2ªs folgas devem ter espaçamento de pelo menos 2 dias (circular Seg–Sex).`
-    : `- Domingo sempre folga (fixo).
-- Uma 2ª folga entre segunda(1) e sábado(6).
-- No MESMO SETOR, as 2ªs folgas devem ter espaçamento de pelo menos 2 dias (circular Seg–Sáb).
-  Ex.: Atendente 1 folga Seg(1) → Atendente 2 folga Qua(3) ou Qui(4), nunca Ter(2).`;
+  const restBlock = `- Domingo sempre folga (fixo).
+- secondRestDay é a SEMENTE da 2ª folga (Seg–Sex, 1–5) — ROTATIVA a cada semana (não é folga fixa).
+- Sábado NÃO é 2ª folga nos modos 5x2 (8h24 e 9h).${nineHour ? '\n- No modo 9h o sábado SEMPRE trabalha 6h (sem almoço).' : ''}
+- No MESMO SETOR, as sementes de 2ª folga devem ter espaçamento de pelo menos 2 dias (circular Seg–Sex).
+  Ex.: Atendente 1 semente Seg(1) → Atendente 2 semente Qua(3) ou Qui(4), nunca Ter(2).
+- As folgas devem ser as mesmas no modo 8h24 e no modo 9h.`;
 
   return `Você é um especialista em escala de farmácia (Brasil), regime 5x2${nineHour ? ' com jornada de 9h' : ''}.
 

@@ -8,6 +8,7 @@ import {
   Setor,
   StoreConfig,
   WorkTurno,
+  isFiveByTwoMode,
   isNineHourFiveByTwo,
 } from '../types/schedule';
 import {
@@ -51,7 +52,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   onDelete,
   onClose,
 }) => {
-  const restPoolEndsAt = isNineHourFiveByTwo(scheduleMode) ? 5 : 6;
+  // 2ª folga Seg–Sex nos dois modos 5x2 (folgas idênticas em 8h24 e 9h)
+  const restPoolEndsAt = 5;
   const initialCargo =
     cargos.find((c) => c.id === (employee?.cargoId ?? defaultCargoId)) ??
     cargos[0];
@@ -122,9 +124,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     employee?.current6x1.restDayOfWeek ?? 0
   );
 
-  // 5x2: domingo fixo + 2ª folga (Mon–Sáb)
+  // 5x2: domingo fixo + 2ª folga Seg–Sex (rotativa; igual em 8h24 e 9h)
   const [restMode, setRestMode] = useState<'rotativa' | 'fixa'>(
-    employee?.restMode ?? 'rotativa'
+    isFiveByTwoMode(scheduleMode)
+      ? 'rotativa'
+      : (employee?.restMode ?? 'rotativa')
   );
   const initialRotating =
     employee?.restDays5x2.find((d) => d !== 0) ??
@@ -197,7 +201,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         : undefined,
     },
     restDays5x2: [0, Number(rest5x2Rotating) || 2],
-    restMode,
+    // Nos modos 5x2 a 2ª folga é sempre rotativa (iguais em 8h24 e 9h)
+    restMode: isFiveByTwoMode(scheduleMode) ? 'rotativa' : restMode,
     optimizedShift5x2: undefined,
     shiftCode:
       shiftCode ||
@@ -699,30 +704,36 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                     <span className="text-[11px] font-semibold text-slate-700">
                       Regra de Folgas
                     </span>
-                    <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200">
-                      <button
-                        type="button"
-                        onClick={() => setRestMode('rotativa')}
-                        className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                          restMode === 'rotativa'
-                            ? 'bg-blue-600 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
+                    {isFiveByTwoMode(scheduleMode) ? (
+                      <span className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-blue-600 text-white">
                         Rotativa (semanal)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRestMode('fixa')}
-                        className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                          restMode === 'fixa'
-                            ? 'bg-slate-800 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Fixa
-                      </button>
-                    </div>
+                      </span>
+                    ) : (
+                      <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => setRestMode('rotativa')}
+                          className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                            restMode === 'rotativa'
+                              ? 'bg-blue-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Rotativa (semanal)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRestMode('fixa')}
+                          className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                            restMode === 'fixa'
+                              ? 'bg-slate-800 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Fixa
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -820,13 +831,12 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
                   <p className="text-[11px] text-slate-500">
                     Exatamente 2 folgas por semana: domingo fixo
+                    {restMode === 'rotativa'
+                      ? ' + 1 dia (seg–sex) que rotaciona a cada semana (igual no 8h24 e no 9h).'
+                      : ' + 1 dia fixo (seg–sex).'}
                     {isNineHourFiveByTwo(scheduleMode)
-                      ? restMode === 'rotativa'
-                        ? ' + 1 dia (seg–sex; sábado sempre trabalha) que só muda no domingo seguinte.'
-                        : ' + 1 dia fixo (seg–sex; sábado sempre trabalha).'
-                      : restMode === 'rotativa'
-                        ? ' + 1 dia (seg–sáb) que só muda no domingo seguinte.'
-                        : ' + 1 dia fixo (seg–sáb).'}
+                      ? ' No modo 9h o sábado sempre trabalha 6h.'
+                      : ''}
                   </p>
                 </div>
               </div>
