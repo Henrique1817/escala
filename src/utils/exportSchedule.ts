@@ -16,6 +16,7 @@ import {
 } from './time';
 import { workedMinutesForTotals } from '../engine/scheduleEngine';
 import type { ShiftWindow } from '../types/schedule';
+import { FOURMED_SHIFTS, FOURMED_STORE } from '../data/fourMedData';
 
 /** Faixas visuais (só apresentação) — definidas pela hora de entrada. */
 type VisualBand = 'abertura' | 'intermediario' | 'tarde' | 'fechamento';
@@ -298,6 +299,75 @@ function buildWeekdayHoursOverviewHtml(params: {
       )
       .join('');
 
+  // Legenda: turnos oficiais (entrada/saída + almoço) — não é parâmetro global
+  type LegendRow = {
+    code: string;
+    jornada: string;
+    almoco: string;
+  };
+  const isFourMed =
+    store.id === FOURMED_STORE.id || store.id.startsWith('fourmed-');
+  let legendRows: LegendRow[] = [];
+  if (isFourMed) {
+    legendRows = (Object.keys(FOURMED_SHIFTS) as (keyof typeof FOURMED_SHIFTS)[]).map(
+      (code) => {
+        const s = FOURMED_SHIFTS[code];
+        return {
+          code,
+          jornada: `${s.start}–${s.end}`,
+          almoco: `${s.lunchStart}–${s.lunchEnd}`,
+        };
+      }
+    );
+  } else {
+    const seen = new Map<string, LegendRow>();
+    for (const emp of employees) {
+      const shift = resolveWeekdayShift(emp);
+      if (!shift) continue;
+      const code = emp.shiftCode || `${shift.start}-${shift.end}`;
+      const key = `${shift.start}|${shift.end}|${shift.lunchStart || ''}|${shift.lunchEnd || ''}`;
+      if (seen.has(key)) continue;
+      const hasLunch =
+        Boolean(shift.lunchStart && shift.lunchEnd) &&
+        parseTimeToMinutes(shift.lunchEnd!) >
+          parseTimeToMinutes(shift.lunchStart!);
+      seen.set(key, {
+        code,
+        jornada: `${shift.start}–${shift.end}`,
+        almoco: hasLunch
+          ? `${shift.lunchStart}–${shift.lunchEnd}`
+          : 'sem almoço fixo',
+      });
+    }
+    legendRows = [...seen.values()];
+  }
+
+  const legendTableHtml = legendRows.length
+    ? `<div class="hov-shift-legend">
+        <div class="hov-shift-legend-title">Legenda de turnos</div>
+        <table class="hov-shift-table">
+          <thead>
+            <tr>
+              <th>Turno</th>
+              <th>Entrada – Saída</th>
+              <th>Almoço</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${legendRows
+              .map(
+                (r) => `<tr>
+              <td class="hov-shift-code">${escapeHtml(r.code)}</td>
+              <td>${escapeHtml(r.jornada)}</td>
+              <td>${escapeHtml(r.almoco)}</td>
+            </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>`
+    : '';
+
   return `
   <div class="hov-section page-break">
     <div class="hov-banner">
@@ -311,6 +381,7 @@ function buildWeekdayHoursOverviewHtml(params: {
         <span class="hov-leg"><i class="hov-leg-coringa"></i> Coringa / essencial</span>
       </div>
     </div>
+    ${legendTableHtml}
     <div class="hov-grid">
       <div class="hov-col">${renderCol(left)}</div>
       <div class="hov-col">${renderCol(right)}</div>
@@ -1156,6 +1227,50 @@ export async function exportScheduleToPdf(params: {
       box-sizing: border-box;
     }
     .hov-leg-coringa { background: #1D4ED8; }
+    .hov-shift-legend {
+      margin: 0 0 3.5mm;
+      padding: 2.5mm 3mm;
+      background: #f8fafc;
+      border: 0.25mm solid #dbe2ea;
+      border-radius: 2mm;
+      break-inside: avoid;
+    }
+    .hov-shift-legend-title {
+      font-size: 8.5pt;
+      font-weight: 800;
+      color: #0f2440;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      margin-bottom: 1.5mm;
+    }
+    .hov-shift-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 8pt;
+    }
+    .hov-shift-table th {
+      text-align: left;
+      font-size: 7pt;
+      font-weight: 700;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 1mm 2.5mm 1.2mm 0;
+      border-bottom: 0.3mm solid #cbd5e1;
+    }
+    .hov-shift-table td {
+      padding: 1.4mm 2.5mm 1.4mm 0;
+      border-bottom: 0.15mm solid #e2e8f0;
+      color: #0f172a;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .hov-shift-table tr:last-child td { border-bottom: 0; }
+    .hov-shift-code {
+      font-weight: 800;
+      color: #1e3a5f;
+      min-width: 28mm;
+    }
     .hov-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;

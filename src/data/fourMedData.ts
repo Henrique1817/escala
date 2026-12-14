@@ -20,7 +20,7 @@ export type FourMedShiftCode = 'A' | 'B' | 'Estudantil';
 /**
  * Janelas oficiais FourMed:
  * A 08:00–18:00 · B 09:00–19:00 · Estudantil 08:00–17:30
- * Almoço A 11:50–13:26 → (+10) B 13:36–15:12
+ * Almoço A 11:50–13:26 → (+14) B 13:40–15:16
  * Estudantil: mesmo início do almoço B, duração 30 min a menos (1h06)
  */
 export const FOURMED_SHIFTS: Record<
@@ -35,14 +35,14 @@ export const FOURMED_SHIFTS: Record<
   },
   B: {
     start: '09:00',
-    lunchStart: '13:36', // fim A 13:26 + 10 min
-    lunchEnd: '15:12', // + 1h36
+    lunchStart: '13:40', // fim A 13:26 + 14 min
+    lunchEnd: '15:16', // + 1h36
     end: '19:00',
   },
   Estudantil: {
     start: '08:00',
-    lunchStart: '13:36', // mesmo início do almoço B
-    lunchEnd: '14:42', // 1h06 (= B − 30 min)
+    lunchStart: '13:40', // mesmo início do almoço B
+    lunchEnd: '14:46', // 1h06 (= B − 30 min)
     end: '17:30',
   },
 };
