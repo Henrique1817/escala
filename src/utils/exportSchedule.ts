@@ -149,157 +149,13 @@ function resolveWeekdayShift(emp: Employee): ShiftWindow | null {
   return win;
 }
 
+/** Só a legenda de turnos (entrada/saída + almoço) — sem grade por setor. */
 function buildWeekdayHoursOverviewHtml(params: {
   store: StoreConfig;
   employees: Employee[];
-  setores: Setor[];
 }): string {
-  const { store, employees, setores } = params;
-  const openMin = parseTimeToMinutes(store.openTime || '08:00');
-  const closeMin = parseTimeToMinutes(store.closeTime || '19:00');
-  const span = Math.max(60, closeMin - openMin);
-  const pctNum = (m: number) =>
-    Math.max(0, Math.min(100, ((m - openMin) / span) * 100));
-  const pct = (m: number) => `${pctNum(m)}%`;
-  const widthPct = (from: number, to: number) =>
-    `${Math.max(0.4, pctNum(to) - pctNum(from))}%`;
+  const { store, employees } = params;
 
-  const hourMarks: string[] = [];
-  for (let h = Math.ceil(openMin / 60); h * 60 <= closeMin; h++) {
-    hourMarks.push(
-      `<span class="hov-tick" style="left:${pct(h * 60)}">${String(h).padStart(2, '0')}:00</span>`
-    );
-  }
-
-  const setorMap = new Map(setores.map((s) => [s.id, s]));
-  const bySetor = new Map<string, Employee[]>();
-  for (const emp of employees) {
-    const key = emp.setorId || '_none';
-    const list = bySetor.get(key) ?? [];
-    list.push(emp);
-    bySetor.set(key, list);
-  }
-
-  const orderedSetorIds = [
-    ...setores.map((s) => s.id).filter((id) => bySetor.has(id)),
-    ...[...bySetor.keys()].filter((id) => !setores.some((s) => s.id === id)),
-  ];
-
-  type Block = { title: string; color: string; rowsHtml: string };
-  const blocks: Block[] = [];
-
-  for (const setorId of orderedSetorIds) {
-    const emps = (bySetor.get(setorId) ?? []).slice().sort((a, b) =>
-      a.name.localeCompare(b.name, 'pt-BR')
-    );
-    if (!emps.length) continue;
-    const setor = setorMap.get(setorId);
-    const title = setor?.name ?? 'Sem setor';
-    const color = setor?.color ?? '#64748B';
-
-    const rowsHtml = emps
-      .map((emp) => {
-        const shift = resolveWeekdayShift(emp);
-        const sat = emp.current6x1?.saturday;
-        const satNote =
-          sat?.start && sat?.end
-            ? `<div class="hov-sat">Sáb ${escapeHtml(sat.start)}–${escapeHtml(sat.end)}</div>`
-            : '';
-        const coringa = emp.isCoringa
-          ? `<span class="hov-coringa">Coringa</span>`
-          : '';
-        const barColor = emp.isCoringa ? '#1D4ED8' : '#3B82F6';
-
-        if (!shift) {
-          return `<div class="hov-row">
-            <div class="hov-name">
-              <strong>${escapeHtml(emp.name)}</strong>
-              ${coringa}
-              <div class="hov-range">PJ flexível</div>
-              ${satNote}
-            </div>
-            <div class="hov-track">
-              <div class="hov-flex">Horário flexível / sob demanda</div>
-            </div>
-            <div class="hov-lunch muted">—</div>
-          </div>`;
-        }
-
-        const sMin = parseTimeToMinutes(shift.start);
-        const eMin = parseTimeToMinutes(shift.end);
-        const hasLunch =
-          Boolean(shift.lunchStart && shift.lunchEnd) &&
-          parseTimeToMinutes(shift.lunchEnd!) >
-            parseTimeToMinutes(shift.lunchStart!);
-        const lStart = hasLunch
-          ? parseTimeToMinutes(shift.lunchStart!)
-          : -1;
-        const lEnd = hasLunch ? parseTimeToMinutes(shift.lunchEnd!) : -1;
-        const lunchLabel = hasLunch
-          ? `${shift.lunchStart}–${shift.lunchEnd}`
-          : 'almoço a definir';
-
-        const bars: string[] = [];
-        if (hasLunch) {
-          bars.push(
-            `<div class="hov-bar" style="left:${pct(sMin)};width:${widthPct(sMin, lStart)};background:${barColor}"></div>`
-          );
-          bars.push(
-            `<div class="hov-lunch-gap" style="left:${pct(lStart)};width:${widthPct(lStart, lEnd)}" title="Almoço ${escapeHtml(lunchLabel)}"></div>`
-          );
-          bars.push(
-            `<div class="hov-bar" style="left:${pct(lEnd)};width:${widthPct(lEnd, eMin)};background:${barColor}"></div>`
-          );
-        } else {
-          bars.push(
-            `<div class="hov-bar" style="left:${pct(sMin)};width:${widthPct(sMin, eMin)};background:${barColor}"></div>`
-          );
-          bars.push(
-            `<div class="hov-lunch-miss" style="left:${pct(Math.min(eMin, openMin + span * 0.45))}">almoço a definir</div>`
-          );
-        }
-
-        const rangeLabel = `${shift.start}–${shift.end}`;
-        return `<div class="hov-row${emp.isCoringa ? ' hov-row-coringa' : ''}">
-          <div class="hov-name">
-            <strong>${escapeHtml(emp.name)}</strong>
-            ${coringa}
-            <div class="hov-range">${escapeHtml(rangeLabel)}</div>
-            ${satNote}
-          </div>
-          <div class="hov-track">
-            ${bars.join('')}
-            <span class="hov-edge hov-edge-l" style="left:${pct(sMin)}">${escapeHtml(shift.start)}</span>
-            <span class="hov-edge hov-edge-r" style="left:${pct(eMin)}">${escapeHtml(shift.end)}</span>
-          </div>
-          <div class="hov-lunch${hasLunch ? '' : ' hov-lunch-warn'}">${escapeHtml(lunchLabel)}</div>
-        </div>`;
-      })
-      .join('');
-
-    blocks.push({ title, color, rowsHtml });
-  }
-
-  // Duas colunas: metade dos blocos à esquerda
-  const mid = Math.ceil(blocks.length / 2);
-  const left = blocks.slice(0, mid);
-  const right = blocks.slice(mid);
-
-  const renderCol = (colBlocks: Block[]) =>
-    colBlocks
-      .map(
-        (b) => `<div class="hov-setor">
-          <div class="hov-setor-head">
-            <span class="hov-setor-dot" style="background:${b.color}"></span>
-            Setor: ${escapeHtml(b.title)}
-          </div>
-          <div class="hov-axis">${hourMarks.join('')}</div>
-          ${b.rowsHtml}
-        </div>`
-      )
-      .join('');
-
-  // Legenda: turnos oficiais (entrada/saída + almoço) — não é parâmetro global
   type LegendRow = {
     code: string;
     jornada: string;
@@ -309,16 +165,16 @@ function buildWeekdayHoursOverviewHtml(params: {
     store.id === FOURMED_STORE.id || store.id.startsWith('fourmed-');
   let legendRows: LegendRow[] = [];
   if (isFourMed) {
-    legendRows = (Object.keys(FOURMED_SHIFTS) as (keyof typeof FOURMED_SHIFTS)[]).map(
-      (code) => {
-        const s = FOURMED_SHIFTS[code];
-        return {
-          code,
-          jornada: `${s.start}–${s.end}`,
-          almoco: `${s.lunchStart}–${s.lunchEnd}`,
-        };
-      }
-    );
+    legendRows = (
+      Object.keys(FOURMED_SHIFTS) as (keyof typeof FOURMED_SHIFTS)[]
+    ).map((code) => {
+      const s = FOURMED_SHIFTS[code];
+      return {
+        code,
+        jornada: `${s.start}–${s.end}`,
+        almoco: `${s.lunchStart}–${s.lunchEnd}`,
+      };
+    });
   } else {
     const seen = new Map<string, LegendRow>();
     for (const emp of employees) {
@@ -342,49 +198,37 @@ function buildWeekdayHoursOverviewHtml(params: {
     legendRows = [...seen.values()];
   }
 
-  const legendTableHtml = legendRows.length
-    ? `<div class="hov-shift-legend">
-        <div class="hov-shift-legend-title">Legenda de turnos</div>
-        <table class="hov-shift-table">
-          <thead>
-            <tr>
-              <th>Turno</th>
-              <th>Entrada – Saída</th>
-              <th>Almoço</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${legendRows
-              .map(
-                (r) => `<tr>
-              <td class="hov-shift-code">${escapeHtml(r.code)}</td>
-              <td>${escapeHtml(r.jornada)}</td>
-              <td>${escapeHtml(r.almoco)}</td>
-            </tr>`
-              )
-              .join('')}
-          </tbody>
-        </table>
-      </div>`
-    : '';
+  if (!legendRows.length) return '';
 
   return `
-  <div class="hov-section page-break">
+  <div class="hov-section">
     <div class="hov-banner">
       <div>
-        <h2 class="hov-title">Horários dos colaboradores e almoço</h2>
+        <h2 class="hov-title">Horários — legenda de turnos</h2>
         <div class="hov-sub">Jornada habitual de segunda a sexta · expediente ${escapeHtml(store.openTime)}–${escapeHtml(store.closeTime)}</div>
       </div>
-      <div class="hov-legend">
-        <span class="hov-leg"><i class="hov-leg-work"></i> Jornada de trabalho</span>
-        <span class="hov-leg"><i class="hov-leg-lunch"></i> Almoço</span>
-        <span class="hov-leg"><i class="hov-leg-coringa"></i> Coringa / essencial</span>
-      </div>
     </div>
-    ${legendTableHtml}
-    <div class="hov-grid">
-      <div class="hov-col">${renderCol(left)}</div>
-      <div class="hov-col">${renderCol(right)}</div>
+    <div class="hov-shift-legend">
+      <table class="hov-shift-table">
+        <thead>
+          <tr>
+            <th>Turno</th>
+            <th>Entrada – Saída</th>
+            <th>Almoço</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${legendRows
+            .map(
+              (r) => `<tr>
+            <td class="hov-shift-code">${escapeHtml(r.code)}</td>
+            <td>${escapeHtml(r.jornada)}</td>
+            <td>${escapeHtml(r.almoco)}</td>
+          </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
     </div>
   </div>`;
 }
@@ -481,7 +325,6 @@ export async function exportScheduleToPdf(params: {
   const weekdayHoursHtml = buildWeekdayHoursOverviewHtml({
     store,
     employees,
-    setores,
   });
 
   const monthName = MONTH_NAMES[monthIndex];
