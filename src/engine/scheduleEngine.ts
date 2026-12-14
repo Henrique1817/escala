@@ -470,28 +470,6 @@ function resolveBaseShift(
   return shift;
 }
 
-function buildPjCoverShift(
-  openMin: number,
-  closeMin: number,
-  gapStart: number,
-  gapEnd: number
-): ShiftWindow {
-  const start = Math.max(openMin, gapStart);
-  const end = Math.min(closeMin, Math.max(start + 60, gapEnd));
-  const span = end - start;
-  const needsLunch = span > 360;
-  const lunchDur = 60;
-  const lStart = needsLunch
-    ? start + Math.floor((span - lunchDur) / 2)
-    : 0;
-  return {
-    start: formatMinutesToTime(start),
-    lunchStart: needsLunch ? formatMinutesToTime(lStart) : '',
-    lunchEnd: needsLunch ? formatMinutesToTime(lStart + lunchDur) : '',
-    end: formatMinutesToTime(end),
-  };
-}
-
 /** Cargos essenciais (mínimo diário / obrigatório enquanto aberto). */
 export function getEssentialCargoIds(cargos: Cargo[]): string[] {
   return cargos
@@ -570,148 +548,6 @@ function countsForCargo(
     return pjCanCoverCargo(s.employee, cargoId);
   }
   return false;
-}
-
-/**
- * Escala automaticamente quem está disponível (PJ livre ou folga de regra)
- * para cobrir buracos de cargos obrigatórios. Folga manual explícita é respeitada.
- */
-function autoCoverGapsWithFreePjs(params: {
-  schedules: DayEmployeeSchedule[];
-  cargos: Cargo[];
-  overrides: DayOverridesMap;
-  day: number;
-  openMin: number;
-  closeMin: number;
-}): {
-  schedules: DayEmployeeSchedule[];
-  assignments: {
-    empId: string;
-    shift: ShiftWindow;
-    coversCargoId?: string;
-  }[];
-} {
-  const { schedules, cargos, overrides, day, openMin, closeMin } = params;
-  const next = [...schedules];
-  const step = 10;
-  const assignments: {
-    empId: string;
-    shift: ShiftWindow;
-    coversCargoId?: string;
-  }[] = [];
-
-  const ovOf = (empId: string) => overrides[empId]?.[day];
-
-  const isManualOff = (s: DayEmployeeSchedule) => ovOf(s.employee.id)?.isOff === true;
-
-  /** Só PJ flexível sem turno — NÃO usa folga 5x2 da semana (senão some a 2ª folga). */
-  const isFreeFlexiblePj = (s: DayEmployeeSchedule) => {
-    if (!s.isPjFlexible) return false;
-    if (s.shift) return false;
-    if (isManualOff(s)) return false;
-    if (ovOf(s.employee.id)?.customShift) return false;
-    return true;
-  };
-
-  const used = new Set<string>();
-
-  const cargoCoverageAt = (cargoId: string, m: number) =>
-    next.filter(
-      (s) =>
-        countsForCargo(s, cargoId, cargos) &&
-        isEmployeePresentOnDay(s) &&
-        s.shift &&
-        isEmployeeWorkingAtMinute(s.shift, m)
-    ).length;
-
-  const findGaps = (cargo: Cargo) => {
-    const need = Math.max(
-      1,
-      cargo.minPerHour || 1,
-      getRequiredDailyMin(cargo)
-    );
-    const gapMins: number[] = [];
-    for (let m = openMin; m < closeMin; m += step) {
-      if (cargoCoverageAt(cargo.id, m) < need) gapMins.push(m);
-    }
-    return gapMins;
-  };
-
-  const pickCover = (cargoId: string): number => {
-    // Preferência: mesmo cargo; senão PJ flexível que pode cobrir essa função
-    const same = next.findIndex(
-      (s) =>
-        !used.has(s.employee.id) &&
-        isFreeFlexiblePj(s) &&
-        s.cargo.id === cargoId
-    );
-    if (same >= 0) return same;
-    return next.findIndex(
-      (s) =>
-        !used.has(s.employee.id) &&
-        isFreeFlexiblePj(s) &&
-        employeeCanCoverCargo(s.employee, cargoId, cargos)
-    );
-  };
-
-  const assignCover = (
-    idx: number,
-    shift: ShiftWindow,
-    coverCargoId: string
-  ) => {
-    const s = next[idx];
-    used.add(s.employee.id);
-    const coversOther = s.cargo.id !== coverCargoId ? coverCargoId : undefined;
-    next[idx] = {
-      ...s,
-      isOff: false,
-      shift,
-      workedMinutes: getWorkedMinutes(shift),
-      shiftLabel: s.isPjFlexible || coversOther ? 'PJ+' : s.employee.shiftCode || '1',
-      coversCargoId: coversOther,
-    };
-    assignments.push({
-      empId: s.employee.id,
-      shift,
-      coversCargoId: coversOther,
-    });
-  };
-
-  for (const cargo of cargos) {
-    if (!cargo.requiredWhileOpen && getRequiredDailyMin(cargo) <= 0) continue;
-
-    const gapMins = findGaps(cargo);
-    if (gapMins.length === 0) continue;
-
-    const idx = pickCover(cargo.id);
-    if (idx < 0) continue;
-
-    const gapStart = gapMins[0];
-    const gapEnd = gapMins[gapMins.length - 1] + step;
-    assignCover(
-      idx,
-      buildPjCoverShift(openMin, closeMin, gapStart, gapEnd),
-      cargo.id
-    );
-  }
-
-  // Segunda passagem: ainda pode restar buraco se a 1ª pessoa não cobriu tudo
-  for (const cargo of cargos) {
-    if (!cargo.requiredWhileOpen && getRequiredDailyMin(cargo) <= 0) continue;
-    const gapMins = findGaps(cargo);
-    if (gapMins.length === 0) continue;
-    const idx = pickCover(cargo.id);
-    if (idx < 0) continue;
-    const gapStart = gapMins[0];
-    const gapEnd = gapMins[gapMins.length - 1] + step;
-    assignCover(
-      idx,
-      buildPjCoverShift(openMin, closeMin, gapStart, gapEnd),
-      cargo.id
-    );
-  }
-
-  return { schedules: next, assignments };
 }
 
 /**
@@ -1210,18 +1046,13 @@ export function analyzeDay(params: {
     };
   });
 
-  // Se faltar cargo obrigatório e houver PJ flexível livre, escala automaticamente.
-  // Não cancela folga 5x2 da semana (senão sobra só o domingo).
-  const autoPj = autoCoverGapsWithFreePjs({
-    schedules,
-    cargos,
-    overrides,
-    day,
-    openMin,
-    closeMin,
-  });
-  schedules = autoPj.schedules;
-  const autoPjAssignments = autoPj.assignments;
+  // Não aloca PJ automaticamente — horários PJ são manuais / sob demanda.
+  // Lacunas aparecem nos alertas para o usuário cobrir com "Cobrir com PJ".
+  const autoPjAssignments: {
+    empId: string;
+    shift: ShiftWindow;
+    coversCargoId?: string;
+  }[] = [];
 
   // Relatório de almoço (somente leitura — não altera CLT nem PJ)
   const lunchReport = buildLunchCoverageReport({

@@ -264,23 +264,19 @@ export function applyAiSchedulePlan(
 
   const preferredSeconds = new Map<string, number>();
   const mapped = employees.map((emp) => {
-    // PJ flexível: horário vem dos overrides do dia — IA não mexe
-    if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) return emp;
+    // PJ: horário/almoço vêm do cadastro ou overrides — IA nunca mexe
+    if (emp.contractType === 'PJ') return emp;
 
     const a = byId.get(emp.id);
     if (!a) return emp;
 
     let second = clampSecondRestDay(Math.round(a.secondRestDay), mode);
-    // Respeita turno preferido intermediário mesmo se a IA mandar morning/afternoon
-    const preferredBand = emp.turno
+    // Turno cadastrado é lei: IA não troca manhã/intermediário/tarde
+    const band: AiBand = emp.turno
       ? bandFromTurno(emp.turno)
-      : (a.band as AiBand);
-    const band: AiBand =
-      emp.turno === 'intermediario'
-        ? 'mid'
-        : a.band === 'mid' || a.band === 'morning' || a.band === 'afternoon'
-          ? a.band
-          : preferredBand;
+      : a.band === 'mid' || a.band === 'morning' || a.band === 'afternoon'
+        ? a.band
+        : bandFromTurno(inferTurnoFromShift(emp.current6x1.start, store));
 
     if (band === 'mid' && a1Second != null && second === a1Second) {
       // Empurra gap dias no pool para cobrir a folga do Atendente 1
@@ -290,10 +286,19 @@ export function applyAiSchedulePlan(
 
     preferredSeconds.set(emp.id, second);
 
-    const weekday =
-      band === 'mid'
-        ? resolveMidWeekdayShift(a.weekdayShift, store, dailyWorkMin)
-        : buildBandShift(band, store, false, dailyWorkMin);
+    // Horário canônico do turno; preserva almoço já cadastrado se couber na jornada
+    const weekday = buildBandShift(band, store, false, dailyWorkMin);
+    const prevShift = emp.optimizedShift5x2 ?? emp.current6x1;
+    if (prevShift?.lunchStart && prevShift?.lunchEnd) {
+      const ls = parseTimeToMinutes(prevShift.lunchStart);
+      const le = parseTimeToMinutes(prevShift.lunchEnd);
+      const s = parseTimeToMinutes(weekday.start);
+      const e = parseTimeToMinutes(weekday.end);
+      if (ls > s + 30 && le < e - 30 && le > ls) {
+        weekday.lunchStart = prevShift.lunchStart;
+        weekday.lunchEnd = prevShift.lunchEnd;
+      }
+    }
     const saturday =
       emp.current6x1.saturday?.start && emp.current6x1.saturday?.end
         ? {
@@ -303,7 +308,7 @@ export function applyAiSchedulePlan(
             end: emp.current6x1.saturday.end,
           }
         : buildBandShift(band, store, true, dailyWorkMin);
-    const turno = turnoFromBand(band);
+    const turno = emp.turno ?? turnoFromBand(band);
 
     return {
       ...emp,
@@ -320,11 +325,12 @@ export function applyAiSchedulePlan(
       pjAvailability: emp.pjAvailability,
       pjHourlyRate: emp.pjHourlyRate,
       allowOvertime: emp.allowOvertime,
+      isSimulatedHire: emp.isSimulatedHire,
       turno,
       restDays5x2: [0, second] as [number, number],
       // Folgas 5x2 sempre rotativas (mesma semente/espaçamento em 8h24 e 9h)
       restMode: 'rotativa' as const,
-      shiftCode: shiftCodeForBand(band),
+      shiftCode: emp.shiftCode || shiftCodeForBand(band),
       // 5x2 fica só em optimizedShift5x2 — NÃO apaga o horário 6x1 cadastrado
       optimizedShift5x2: weekday,
       current6x1: {
@@ -455,16 +461,17 @@ export function buildAiSchedulePromptPayload(params: {
         `Intermediário (band=mid): almoço 1h20; ${dailyLabel} úteis.`,
         'Tarde: almoço 1h00; cobre o fechamento.',
         'Use os exampleShift fornecidos (ou equivalentes com os mesmos minutos úteis/almoço).',
-        'Respeite o campo turno preferido do funcionário quando existir; só mude se for necessário para cobertura.',
+        'OBRIGATÓRIO: se turnoPreferido existir, band DEVE ser exatamente bandHint (manha→morning, intermediario→mid, tarde→afternoon). NÃO troque o turno.',
         'INTERMEDIÁRIO: quem tem turnoPreferido=intermediario DEVE receber band=mid.',
         'INTERMEDIÁRIO: a 2ª folga NÃO pode ser no mesmo dia do Atendente 1 — ele cobre a lacuna do Atendente 1.',
         `Defina a 2ª folga SEED (seg–sex, 1–5) com espaçamento de pelo menos ${SECOND_REST_SETOR_GAP} dias entre pessoas do MESMO SETOR. Essa semente ROTACIONA a cada semana (não é folga fixa).`,
         'PROIBIDO: duas pessoas do MESMO CARGO (ex.: 2 balconistas) com o mesmo secondRestDay — nunca folgam no mesmo dia.',
-        'ALMOÇO: pessoas do MESMO cargo obrigatório NÃO podem almoçar no mesmo horário — a loja não pode ficar descoberta (manhã ~12h, intermediário ~14h, tarde ~16h).',
+        'ALMOÇO: use o almoço canônico do turno (manhã ~12h, intermediário ~14h, tarde ~16h). Não invente almoço fora da banda.',
+        'PROIBIDO: alterar ou inventar horário de funcionários PJ — eles não entram nesta otimização.',
         'Domingo é sempre folga. Sábado NÃO é 2ª folga (nos dois modos 5x2).',
         'As folgas devem ser as mesmas no modo 8h24 e no modo 9h (mesma semente Seg–Sex + rotação).',
-        'PROIBIDO: alterar cargo, setor, nome ou contrato; inventar ou remover funcionários; devolver IDs que não estão na lista.',
-        'Só escolha band (morning/mid/afternoon), secondRestDay e horários canônicos para os employeeId já existentes.',
+        'PROIBIDO: alterar cargo, setor, nome, contrato ou turno cadastrado; inventar ou remover funcionários; devolver IDs que não estão na lista.',
+        'Só escolha band (travado ao turnoPreferido), secondRestDay e horários canônicos do turno para os employeeId CLT já existentes.',
         `SÁBADO: jornada de exatamente ${SATURDAY_WORK_MINUTES} min (6h), sem almoço${nineHour ? ' — e nunca é dia de folga' : ''}.`,
         'REGRA CRÍTICA: farmacêutico no turno cobre vários cargos ao mesmo tempo (balconista, atendente 1/2, caixa e demais essenciais).',
       ],
@@ -472,7 +479,9 @@ export function buildAiSchedulePromptPayload(params: {
       lockedFields: {
         cargoId: 'imutável',
         setorId: 'imutável',
+        turno: 'imutável se turnoPreferido existir',
         employeeList: 'imutável — não adicionar nem remover',
+        pjEmployees: 'fora do escopo — não alterar',
         saturdayHours: 'respeitar 6h cadastradas por pessoa',
       },
     },
@@ -484,20 +493,23 @@ export function buildAiSchedulePromptPayload(params: {
       requiredDailyMin: c.requiredDailyMin ?? 0,
       setor: setores.find((s) => s.id === c.setorId)?.name ?? '',
     })),
-    employees: fixed.map((e) => {
-      const inferred =
-        e.turno ?? inferTurnoFromShift(e.current6x1.start, store);
-      return {
-        id: e.id,
-        name: e.name,
-        cargoId: e.cargoId,
-        cargoName: cargos.find((c) => c.id === e.cargoId)?.name ?? '',
-        contractType: e.contractType,
-        turnoPreferido: inferred,
-        bandHint: bandFromTurno(inferred),
-        currentStart: e.current6x1.start,
-        currentEnd: e.current6x1.end,
-      };
-    }),
+    employees: fixed
+      .filter((e) => e.contractType !== 'PJ')
+      .map((e) => {
+        const inferred =
+          e.turno ?? inferTurnoFromShift(e.current6x1.start, store);
+        return {
+          id: e.id,
+          name: e.name,
+          cargoId: e.cargoId,
+          cargoName: cargos.find((c) => c.id === e.cargoId)?.name ?? '',
+          contractType: e.contractType,
+          turnoPreferido: inferred,
+          bandHint: bandFromTurno(inferred),
+          bandLocked: true,
+          currentStart: e.current6x1.start,
+          currentEnd: e.current6x1.end,
+        };
+      }),
   };
 }

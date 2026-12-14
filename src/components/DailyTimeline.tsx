@@ -12,6 +12,7 @@ import {
 import {
   Cargo,
   DayAnalysis,
+  DayEmployeeSchedule,
   Employee,
   ScheduleMode,
   ShiftWindow,
@@ -80,6 +81,35 @@ function pct(min: number): number {
   return ((clamped - START_MIN) / SPAN_MIN) * 100;
 }
 
+/** Texto curto de onde o PJ está cobrindo (cargo ou almoço de alguém). */
+function describePjCover(
+  row: DayEmployeeSchedule,
+  all: DayEmployeeSchedule[],
+  cargos: Cargo[]
+): string | null {
+  if (row.coversCargoId) {
+    const name =
+      cargos.find((c) => c.id === row.coversCargoId)?.name ?? 'outro cargo';
+    return `Cobre: ${name}`;
+  }
+  if (row.employee.contractType !== 'PJ' || !row.shift || row.isOff) {
+    return null;
+  }
+  const sMin = parseTimeToMinutes(row.shift.start);
+  const eMin = parseTimeToMinutes(row.shift.end);
+  const covered: string[] = [];
+  for (const other of all) {
+    if (other.employee.id === row.employee.id) continue;
+    if (!other.shift?.lunchStart || !other.shift?.lunchEnd) continue;
+    if (other.cargo.id !== row.cargo.id) continue;
+    const ls = parseTimeToMinutes(other.shift.lunchStart);
+    const le = parseTimeToMinutes(other.shift.lunchEnd);
+    if (sMin < le && eMin > ls) covered.push(other.employee.name);
+  }
+  if (covered.length === 0) return null;
+  return `Cobre almoço: ${covered.join(', ')}`;
+}
+
 function snap15(min: number): number {
   return Math.round(min / 15) * 15;
 }
@@ -113,6 +143,56 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
     selectedSetorId === 'all'
       ? cargos
       : cargos.filter((c) => c.setorId === selectedSetorId);
+
+  const timelineSections: {
+    key: string;
+    name: string;
+    color: string;
+    rows: DayEmployeeSchedule[];
+    gapName?: string;
+    isPjSection?: boolean;
+  }[] = visibleCargos
+    .map((cargo) => {
+      const rows = analysis.schedules
+        .filter(
+          (s) =>
+            s.cargo.id === cargo.id && s.employee.contractType !== 'PJ'
+        )
+        .slice()
+        .sort((a, b) =>
+          a.employee.name.localeCompare(b.employee.name, 'pt-BR')
+        );
+      return {
+        key: cargo.id,
+        name: cargo.name,
+        color: cargo.color,
+        rows,
+        gapName: cargo.name,
+      };
+    })
+    .filter(
+      (s) =>
+        s.rows.length > 0 ||
+        analysis.criticalGaps.some((g) => g.cargoName === s.gapName)
+    );
+
+  const pjRows = analysis.schedules
+    .filter((s) => s.employee.contractType === 'PJ')
+    .slice()
+    .sort((a, b) => {
+      const byCargo = a.cargo.name.localeCompare(b.cargo.name, 'pt-BR');
+      if (byCargo !== 0) return byCargo;
+      return a.employee.name.localeCompare(b.employee.name, 'pt-BR');
+    });
+  if (pjRows.length > 0) {
+    timelineSections.push({
+      key: '__pj_cover__',
+      name: 'PJ · Cobertura',
+      color: '#7C3AED',
+      rows: pjRows,
+      isPjSection: true,
+    });
+  }
 
   const [dragState, setDragState] = useState<DragState | null>(null);
   const trackRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -442,28 +522,31 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
 
       {/* Role Groups Timeline */}
       <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 select-none">
-        {visibleCargos.map((cargo) => {
-          const rows = analysis.schedules.filter(
-            (s) => s.cargo.id === cargo.id
-          );
+        {timelineSections.map((section) => {
+          const rows = section.rows;
           const workingCount = rows.filter(
             (r) => !r.isOff && (!r.isPjFlexible || r.shift !== null)
           ).length;
-          const cargoGap = analysis.criticalGaps.find(
-            (g) => g.cargoName === cargo.name
-          );
+          const cargoGap = section.gapName
+            ? analysis.criticalGaps.find((g) => g.cargoName === section.gapName)
+            : undefined;
 
           return (
-            <div key={cargo.id} className="p-4">
+            <div
+              key={section.key}
+              className={`p-4 ${
+                section.isPjSection ? 'bg-purple-50/40' : ''
+              }`}
+            >
               {/* Role Header + Gap Bar */}
               <div className="flex items-center gap-3 mb-2.5">
                 <div className="w-52 shrink-0 flex items-center gap-2">
                   <span
                     className="w-1 h-4 rounded-full"
-                    style={{ backgroundColor: cargo.color }}
+                    style={{ backgroundColor: section.color }}
                   />
                   <span className="text-xs font-bold text-slate-900">
-                    {cargo.name}
+                    {section.name}
                   </span>
                   <span className="text-[11px] text-slate-400 font-medium">
                     {workingCount} de {rows.length}
@@ -480,7 +563,7 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                         key={idx}
                         style={{ left: `${left}%`, width: `${width}%` }}
                         className="absolute top-1 h-1.5 rounded-full bg-red-600"
-                        title={`Sem ${cargo.name.toLowerCase()}: ${iv.label}`}
+                        title={`Sem ${section.name.toLowerCase()}: ${iv.label}`}
                       />
                     );
                   })}
@@ -497,7 +580,7 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                       }}
                       className="absolute -top-0.5 text-[10px] font-semibold text-red-600 whitespace-nowrap"
                     >
-                      sem {cargo.name.toLowerCase()}
+                      sem {section.name.toLowerCase()}
                     </span>
                   )}
                 </div>
@@ -551,6 +634,27 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                             ) : (
                               <span className="text-[9px] font-medium px-1 py-0.5 rounded bg-slate-100 text-slate-500 shrink-0">
                                 {emp.isSimulatedHire ? 'Novo 5x2' : mode}
+                              </span>
+                            )}
+                            {(() => {
+                              const cover = describePjCover(
+                                row,
+                                analysis.schedules,
+                                cargos
+                              );
+                              if (!cover) return null;
+                              return (
+                                <span
+                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 shrink-0 max-w-[9rem] truncate"
+                                  title={cover}
+                                >
+                                  {cover}
+                                </span>
+                              );
+                            })()}
+                            {section.isPjSection && (
+                              <span className="text-[9px] text-slate-400 shrink-0 truncate max-w-[4.5rem]" title={row.cargo.name}>
+                                {row.cargo.name}
                               </span>
                             )}
                           </div>
@@ -802,18 +906,38 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                                       </>
                                     )}
 
-                                    {/* Duration label */}
-                                    <span
-                                      style={{ left: `${pct(eMin) + 0.8}%` }}
-                                      className="absolute top-1 text-[10px] font-medium text-slate-500 whitespace-nowrap pointer-events-none"
-                                    >
-                                      {formatMinutesToDuration(activeWorkedMin)}
-                                      {row.isOvertime && (
-                                        <span className="ml-1 text-amber-600 font-bold">
-                                          HE
+                                    {/* Duration + cover hint */}
+                                    {(() => {
+                                      const coverHint = isPJ
+                                        ? describePjCover(
+                                            row,
+                                            analysis.schedules,
+                                            cargos
+                                          )
+                                        : null;
+                                      return (
+                                        <span
+                                          style={{
+                                            left: `${pct(eMin) + 0.8}%`,
+                                          }}
+                                          className="absolute top-1 text-[10px] font-medium text-slate-500 whitespace-nowrap pointer-events-none"
+                                        >
+                                          {formatMinutesToDuration(
+                                            activeWorkedMin
+                                          )}
+                                          {row.isOvertime && (
+                                            <span className="ml-1 text-amber-600 font-bold">
+                                              HE
+                                            </span>
+                                          )}
+                                          {coverHint && (
+                                            <span className="ml-1 text-sky-700 font-semibold">
+                                              · {coverHint}
+                                            </span>
+                                          )}
                                         </span>
-                                      )}
-                                    </span>
+                                      );
+                                    })()}
                                   </>
                                 );
                               })()}
