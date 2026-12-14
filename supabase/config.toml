@@ -1,0 +1,20 @@
+# Linked to hosted project "escala" (sa-east-1).
+# Migrations under supabase/migrations mirror supabase_migrations.schema_migrations.
+# Do not edit applied migration files; add new ones with:
+#   npx supabase migration new <nome>
+# Then apply remotely via MCP apply_migration or:
+#   npx supabase db push
+
+project_id = "zufvvudijgtvvtupycoi"
+
+[api]
+enabled = true
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+major_version = 17
+
+[db.migrations]
+schema_paths = []
