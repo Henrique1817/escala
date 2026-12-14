@@ -215,8 +215,13 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       cargoId: e.cargoId,
       setorId: e.setorId,
       restDays5x2: normalizeRestDays5x2(e.restDays5x2),
-      // 5x2: folgas sempre rotativas (iguais em 8h24 e 9h)
-      restMode: 'rotativa',
+      // FourMed [0,6]: mantém folga sáb+dom fixa. Farmácia: rotativa Seg–Sex.
+      restMode:
+        e.restDays5x2?.[1] === 6 || e.restDays5x2?.[0] === 6
+          ? 'fixa'
+          : e.restMode === 'fixa'
+            ? 'fixa'
+            : 'rotativa',
       turno,
     };
 
@@ -677,20 +682,25 @@ export default function App() {
             };
           }
           const normalized = normalizeRestDays5x2(e.restDays5x2, mode);
+          const weekend = normalized[1] === 6;
           const restOk =
-            normalized[1] === e.restDays5x2[1] && e.restMode === 'rotativa';
+            normalized[1] === e.restDays5x2[1] &&
+            (weekend
+              ? e.restMode === 'fixa'
+              : e.restMode === 'rotativa');
           if (restOk) return e;
           changed = true;
           return {
             ...e,
             restDays5x2: normalized,
-            restMode: 'rotativa' as const,
+            restMode: weekend ? ('fixa' as const) : ('rotativa' as const),
           };
         }
 
         const normalized = isFarma
           ? ([0, 0] as [number, number])
           : normalizeRestDays5x2(e.restDays5x2, mode);
+        const weekend = normalized[1] === 6;
         const baseShift = e.optimizedShift5x2 ?? {
           start: e.current6x1.start,
           lunchStart: e.current6x1.lunchStart,
@@ -701,7 +711,8 @@ export default function App() {
         const needsRebuild = Math.abs(currentWorked - targetMin) > 5;
         const restChanged = isFarma
           ? e.restDays5x2[1] !== 0 || e.restMode !== 'fixa'
-          : normalized[1] !== e.restDays5x2[1] || e.restMode !== 'rotativa';
+          : normalized[1] !== e.restDays5x2[1] ||
+            e.restMode !== (weekend ? 'fixa' : 'rotativa');
 
         if (!needsRebuild && !restChanged) {
           return e;
@@ -720,7 +731,8 @@ export default function App() {
           ...e,
           turno,
           restDays5x2: normalized,
-          restMode: isFarma ? ('fixa' as const) : ('rotativa' as const),
+          restMode:
+            isFarma || weekend ? ('fixa' as const) : ('rotativa' as const),
           optimizedShift5x2: weekday,
         };
       });

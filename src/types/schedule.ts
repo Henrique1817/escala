@@ -105,8 +105,9 @@ export interface Employee {
   current6x1: Schedule6x1Config;
   /**
    * Folgas 5x2: [domingoFixo=0, segundaFolgaSeed].
-   * Domingo é sempre folga (loja fechada). A 2ª folga (1–5 Seg–Sex) rotaciona
-   * se restMode='rotativa' — mesma regra/semente no 8h24 e no 9h.
+   * - Padrão farmácia: 2ª folga Seg–Sex (rotativa ou fixa).
+   * - Padrão FourMed: [0, 6] = sábado+domingo (domingo via loja fechada;
+   *   sábado folga, salvo rotação `store.saturdayRotationEmployeeIds`).
    */
   restDays5x2: [number, number];
   /** Segunda folga: 'rotativa' (avança Seg–Sex a cada semana) ou 'fixa' */
@@ -146,6 +147,8 @@ export interface StoreConfig {
   saturdayOpenTime?: string; // "09:00" (também usado em feriados)
   saturdayCloseTime?: string; // "20:00" (também usado em feriados)
   minPeople: number; // Mínimo geral na loja
+  /** Mínimo no sábado (ex.: FourMed = 1 na rotação). Default = minPeople */
+  saturdayMinPeople?: number;
   targetWeeklyHours5x2: number; // 42 ou 40
   overtimeHourlyMultiplier: number; // ex: 1.5 (50%)
   overtimeSundayMultiplier?: number; // ex: 2.0 (100%)
@@ -162,6 +165,11 @@ export interface StoreConfig {
    * Se omitido: legado — dia 25 é coletivo somente se estiver em `holidays`.
    */
   teamWideOffDays?: number[];
+  /**
+   * Pool que rotaciona o plantão de sábado (1 por semana, na ordem do array).
+   * Usado com restDays5x2 [0,6]: os demais folgam sábado.
+   */
+  saturdayRotationEmployeeIds?: string[];
   /** Curva de demanda/vendas por hora (07h até 22h -> 16 valores) */
   demandCurve: number[];
   /** Máx. pessoas do mesmo cargo em férias no mesmo dia (UI anual). */

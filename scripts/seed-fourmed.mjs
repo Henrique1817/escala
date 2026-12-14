@@ -67,14 +67,22 @@ function win(code, lunch = code) {
   };
 }
 
+const saturdayRotation = [
+  `${P}-emp-abner`,
+  `${P}-emp-danilo`,
+  `${P}-emp-henrique-q`,
+];
+
 const store = {
   id: storeId,
   name: 'FourMed',
   openTime: '08:00',
   closeTime: '19:00',
   saturdayOpenTime: '08:00',
-  saturdayCloseTime: '13:00',
+  saturdayCloseTime: '12:00',
   minPeople: 2,
+  saturdayMinPeople: 1,
+  saturdayRotationEmployeeIds: saturdayRotation,
   targetWeeklyHours5x2: 42,
   overtimeHourlyMultiplier: 1.5,
   overtimeSundayMultiplier: 2,
@@ -115,27 +123,27 @@ const cargos = setores.map((s) => ({
 }));
 
 const EMPS = [
-  ['abner', 'Abner Rodrigues', 'logistica', 'A', 'A', 1],
-  ['anderson', 'Anderson Marques', 'comercial', 'A', 'B', 2],
-  ['danilo', 'Danilo Silva', 'logistica', 'A', 'B', 3],
-  ['fabiana', 'Fabiana Fontana', 'compras', 'B', 'A', 4],
-  ['fatima', 'Fatima Abrantes', 'geral', null, null, null, true],
-  ['felipe', 'Felipe Torres', 'comercial', 'A', 'B', 5],
-  ['gabriela', 'Gabriela Santarelli', 'logistica', 'A', 'B', 1],
-  ['guilherme', 'Guilherme Pinheiro', 'faturamento', 'A', 'A', 2],
-  ['gustavo', 'Gustavo Vergilio', 'logistica', 'Estudantil', 'Estudantil', 3],
-  ['henrique-m', 'Henrique Miguel', 'administrativo', 'Estudantil', 'Estudantil', 4],
-  ['henrique-q', 'Henrique Queiroz', 'logistica', 'B', 'A', 5],
-  ['marcos', 'Marcos Vinicius', 'logistica', 'A', 'none', 1],
-  ['matheus', 'Matheus Regio', 'administrativo', 'Estudantil', 'Estudantil', 2],
-  ['rafaela', 'Rafaela Oliveira', 'logistica', 'A', 'A', 3],
-  ['thiago', 'Thiago Regio', 'administrativo', 'Estudantil', 'Estudantil', 4],
-  ['vanessa', 'Vanessa Souza', 'comercial', 'A', 'A', 5],
-  ['viviane', 'Viviane Aparecida', 'comercial', 'A', 'A', 1],
+  ['abner', 'Abner Rodrigues', 'logistica', 'A', 'A'],
+  ['anderson', 'Anderson Marques', 'comercial', 'A', 'B'],
+  ['danilo', 'Danilo Silva', 'logistica', 'A', 'B'],
+  ['fabiana', 'Fabiana Fontana', 'compras', 'B', 'A'],
+  ['fatima', 'Fatima Abrantes', 'geral', null, null, true],
+  ['felipe', 'Felipe Torres', 'comercial', 'A', 'B'],
+  ['gabriela', 'Gabriela Santarelli', 'logistica', 'A', 'B'],
+  ['guilherme', 'Guilherme Pinheiro', 'faturamento', 'A', 'A'],
+  ['gustavo', 'Gustavo Vergilio', 'logistica', 'Estudantil', 'Estudantil'],
+  ['henrique-m', 'Henrique Miguel', 'administrativo', 'Estudantil', 'Estudantil'],
+  ['henrique-q', 'Henrique Queiroz', 'logistica', 'B', 'A'],
+  ['marcos', 'Marcos Vinicius', 'logistica', 'A', 'none'],
+  ['matheus', 'Matheus Regio', 'administrativo', 'Estudantil', 'Estudantil'],
+  ['rafaela', 'Rafaela Oliveira', 'logistica', 'A', 'A'],
+  ['thiago', 'Thiago Regio', 'administrativo', 'Estudantil', 'Estudantil'],
+  ['vanessa', 'Vanessa Souza', 'comercial', 'A', 'A'],
+  ['viviane', 'Viviane Aparecida', 'comercial', 'A', 'A'],
 ];
 
 const employees = EMPS.map((row) => {
-  const [id, name, setor, shift, lunch, restSeed, pj] = row;
+  const [id, name, setor, shift, lunch, pj] = row;
   const setorId = `${P}-setor-${setor}`;
   const cargoId = `${P}-cargo-${setor}`;
   if (pj) {
@@ -182,8 +190,8 @@ const employees = EMPS.map((row) => {
       lunchEnd: w.lunchEnd,
       end: w.end,
     },
-    restDays5x2: [0, restSeed],
-    restMode: 'rotativa',
+    restDays5x2: [0, 6],
+    restMode: 'fixa',
     shiftCode: shift === 'Estudantil' ? 'E' : shift,
     turno: shift === 'B' ? 'tarde' : 'manha',
     pjNoFixedSchedule: false,

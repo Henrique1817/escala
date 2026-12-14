@@ -73,10 +73,39 @@ export function circularMonSatDistance(
   return Math.min(d, n - d);
 }
 
+/** Folga sábado+domingo ([0,6]) — não entra na rotação Seg–Sex. */
+export function hasWeekendRestPattern(emp: Pick<Employee, 'restDays5x2'>): boolean {
+  const r = emp.restDays5x2;
+  return Array.isArray(r) && (r[1] === 6 || r[0] === 6);
+}
+
 function eligibleForSecondRest(emp: Employee): boolean {
   // Farmacêutico trabalha todos os dias abertos (sem 2ª folga)
   if (/farma/i.test(emp.cargoId)) return false;
+  if (hasWeekendRestPattern(emp)) return false;
   return !(emp.contractType === 'PJ' && emp.pjNoFixedSchedule);
+}
+
+/** Mínimo de pessoas: sábado pode ser menor (ex. plantão único). */
+export function effectiveMinPeople(
+  store: StoreConfig,
+  dayOfWeek: number
+): number {
+  if (dayOfWeek === 6 && store.saturdayMinPeople != null) {
+    return store.saturdayMinPeople;
+  }
+  return store.minPeople;
+}
+
+/** Quem cobre o sábado nesta semana (rotação circular do pool da loja). */
+export function getSaturdayRotationWorkerId(
+  store: StoreConfig,
+  weekIndex: number
+): string | null {
+  const pool = store.saturdayRotationEmployeeIds ?? [];
+  if (!pool.length) return null;
+  const idx = ((weekIndex % pool.length) + pool.length) % pool.length;
+  return pool[idx] ?? null;
 }
 
 /**
@@ -329,13 +358,15 @@ export function clampSecondRestDay(
   return pool[1] ?? 2;
 }
 
-/** Normaliza para [0=domingo, segundaFolga∈pool]. [0,0] = sem 2ª folga (farmacêutico). */
+/** Normaliza para [0=domingo, segundaFolga∈pool]. [0,0] = sem 2ª folga (farmacêutico). [0,6] = sáb+dom. */
 export function normalizeRestDays5x2(
   rest: [number, number],
   mode: ScheduleMode = '5x2'
 ): [number, number] {
   // Sem 2ª folga explícita (farmacêutico / todos os dias)
   if (rest[0] === 0 && rest[1] === 0) return [0, 0];
+  // Folga sábado (FourMed / escritório): não converter 6→5
+  if (rest[1] === 6 || rest[0] === 6) return [0, 6];
   const pool = getSecondRestDayPool(mode);
   const rotatingRaw = rest.find((d) => d !== 0) ?? rest[1] ?? 2;
   const rotating =
@@ -349,8 +380,9 @@ export function getRotatingSecondRestDay(
   weekIndex: number,
   mode: ScheduleMode = '5x2'
 ): number {
-  const pool = getSecondRestDayPool(mode);
   const [, seed] = normalizeRestDays5x2(emp.restDays5x2, mode);
+  if (seed === 6) return 6;
+  const pool = getSecondRestDayPool(mode);
   const startIdx = Math.max(0, pool.indexOf(seed));
   if (emp.restMode === 'fixa') {
     return pool[startIdx] ?? seed;
@@ -691,6 +723,7 @@ function storeMeetsMinRequirementsAt(
     }
   }
 
+  // dayOfWeek não disponível aqui — usa mínimo geral (sábado tratado em analyzeDay)
   if (working < store.minPeople) return false;
 
   for (const c of minimumRequirementCargos(cargos)) {
@@ -1380,9 +1413,20 @@ export function analyzeDay(params: {
             : rest6;
         isOff = dayOfWeek === effectiveRest6x1;
       } else {
-        // 5x2 / 5x2_9h: domingo fixo + 1 folga rotativa Seg–Sex (iguais nos dois modos)
-        const rotating = getRotatingSecondRestDay(emp, weekIndex, mode);
-        isOff = dayOfWeek === rotating;
+        // 5x2 / 5x2_9h
+        const second = getRotatingSecondRestDay(emp, weekIndex, mode);
+        if (second === 6) {
+          // Folga sáb+dom: domingo = loja fechada; sábado = folga salvo plantão rotativo
+          if (dayOfWeek === 6) {
+            const onDuty = getSaturdayRotationWorkerId(store, weekIndex);
+            isOff = !onDuty || emp.id !== onDuty;
+          } else {
+            isOff = false;
+          }
+        } else {
+          // Domingo fechado + 1 folga rotativa Seg–Sex
+          isOff = dayOfWeek === second;
+        }
       }
     }
 
@@ -1529,7 +1573,11 @@ export function analyzeDay(params: {
     }
   });
 
-  // Se loja fecha no domingo? (Opcional: mantemos loja aberta todos os dias exceto se user configurar, igual farmácia nas imagens)
+  // Plantão de sábado (ex. FourMed): só mínimo de pessoas, sem exigir todos os cargos
+  const saturdayPlantao =
+    dayOfWeek === 6 && (store.saturdayRotationEmployeeIds?.length ?? 0) > 0;
+  const minPeopleToday = effectiveMinPeople(store, dayOfWeek);
+
   let peakPeople = 0;
 
   for (let m = openMin; m < closeMin; m += step) {
@@ -1554,46 +1602,50 @@ export function analyzeDay(params: {
     }
 
     if (totalAtM > peakPeople) peakPeople = totalAtM;
-    if (totalAtM < store.minPeople) {
+    if (totalAtM < minPeopleToday) {
       belowMinMinutes.push(m);
     }
 
-    for (const c of cargos) {
-      const need =
-        c.requiredWhileOpen || getRequiredDailyMin(c) > 0
-          ? Math.max(1, c.minPerHour || 1, getRequiredDailyMin(c))
-          : 0;
-      if (need <= 0) continue;
-      const count = byCargoAtM[c.id] || 0;
-      if (count < need) {
-        // Almoço descoberto → alerta de almoço; demais buracos → crítico
-        const someoneAtLunch = schedules.some((s) => {
-          if (!countsForCargo(s, c.id, cargos) || s.isOff || !s.shift)
-            return false;
-          return isAtLunchAtMinute(s.shift, m);
-        });
+    if (!saturdayPlantao) {
+      for (const c of cargos) {
+        const need =
+          c.requiredWhileOpen || getRequiredDailyMin(c) > 0
+            ? Math.max(1, c.minPerHour || 1, getRequiredDailyMin(c))
+            : 0;
+        if (need <= 0) continue;
+        const count = byCargoAtM[c.id] || 0;
+        if (count < need) {
+          // Almoço descoberto → alerta de almoço; demais buracos → crítico
+          const someoneAtLunch = schedules.some((s) => {
+            if (!countsForCargo(s, c.id, cargos) || s.isOff || !s.shift)
+              return false;
+            return isAtLunchAtMinute(s.shift, m);
+          });
 
-        if (someoneAtLunch) {
-          if (!lunchAloneMap[c.id]) lunchAloneMap[c.id] = [];
-          lunchAloneMap[c.id].push(m);
-        } else if (criticalGapsMap[c.id]) {
-          criticalGapsMap[c.id].push(m);
+          if (someoneAtLunch) {
+            if (!lunchAloneMap[c.id]) lunchAloneMap[c.id] = [];
+            lunchAloneMap[c.id].push(m);
+          } else if (criticalGapsMap[c.id]) {
+            criticalGapsMap[c.id].push(m);
+          }
         }
       }
     }
   }
 
   // Se ainda faltou o mínimo diário (ex.: só 1 pessoa no cargo e folga manual), marca o dia inteiro
-  for (const c of cargos) {
-    const min = getRequiredDailyMin(c);
-    if (min <= 0) continue;
-    const present = schedules.filter(
-      (s) => countsForCargo(s, c.id, cargos) && isEmployeePresentOnDay(s)
-    ).length;
-    if (present < min) {
-      if (!criticalGapsMap[c.id]) criticalGapsMap[c.id] = [];
-      for (let m = openMin; m < closeMin; m += step) {
-        criticalGapsMap[c.id].push(m);
+  if (!saturdayPlantao) {
+    for (const c of cargos) {
+      const min = getRequiredDailyMin(c);
+      if (min <= 0) continue;
+      const present = schedules.filter(
+        (s) => countsForCargo(s, c.id, cargos) && isEmployeePresentOnDay(s)
+      ).length;
+      if (present < min) {
+        if (!criticalGapsMap[c.id]) criticalGapsMap[c.id] = [];
+        for (let m = openMin; m < closeMin; m += step) {
+          criticalGapsMap[c.id].push(m);
+        }
       }
     }
   }
@@ -1835,6 +1887,8 @@ export function optimizeSchedule(params: {
   const byCargo = new Map<string, Employee[]>();
   for (const emp of employees) {
     if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) continue;
+    // Preserva padrão sáb+dom (FourMed) — otimizador não redistribui Seg–Sex
+    if (hasWeekendRestPattern(emp)) continue;
     const list = byCargo.get(emp.cargoId) ?? [];
     list.push(emp);
     byCargo.set(emp.cargoId, list);
@@ -2155,7 +2209,8 @@ export function analyzeDateRange(params: {
       return c > o && m >= o && m < c;
     });
     if (openHours.length === 0) continue;
-    const ok = openHours.filter((h) => h.total >= params.store.minPeople).length;
+    const minP = effectiveMinPeople(params.store, a.dayOfWeek);
+    const ok = openHours.filter((h) => h.total >= minP).length;
     coverageSum += ok / openHours.length;
   }
 

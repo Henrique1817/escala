@@ -70,20 +70,30 @@ function turnoFromCode(code: FourMedShiftCode): WorkTurno {
 
 const P = 'fourmed';
 
+/** Plantão de sábado (1 por semana): Abner, Danilo, Henrique Queiroz. */
+export const FOURMED_SATURDAY_ROTATION_IDS = [
+  `${P}-emp-abner`,
+  `${P}-emp-danilo`,
+  `${P}-emp-henrique-q`,
+] as const;
+
 export const FOURMED_STORE: StoreConfig = {
   id: `${P}-store-1`,
   name: 'FourMed',
   openTime: '08:00',
   closeTime: '19:00',
+  /** Sábado só manhã — plantão de logística */
   saturdayOpenTime: '08:00',
-  saturdayCloseTime: '13:00',
+  saturdayCloseTime: '12:00',
   minPeople: 2,
+  saturdayMinPeople: 1,
+  saturdayRotationEmployeeIds: [...FOURMED_SATURDAY_ROTATION_IDS],
   targetWeeklyHours5x2: 42,
   overtimeHourlyMultiplier: 1.5,
   overtimeSundayMultiplier: 2.0,
   maxOvertimeHoursPerDay: 2,
   holidays: [],
-  closedWeekdays: [0],
+  closedWeekdays: [0], // domingo fechado; sábado abre 8–12
   teamWideOffDays: [],
   demandCurve: [
     1.5, 2.8, 4.0, 5.2, 5.5, 5.0, 4.2, 3.8, 4.0, 4.5, 5.0, 5.5, 5.2, 4.0, 2.5,
@@ -157,7 +167,6 @@ type EmpDef = {
   shift?: FourMedShiftCode;
   lunch?: FourMedShiftCode | 'none';
   pj?: boolean;
-  restSeed?: number;
 };
 
 const EMPS: EmpDef[] = [
@@ -167,7 +176,6 @@ const EMPS: EmpDef[] = [
     setor: 'logistica',
     shift: 'A',
     lunch: 'A',
-    restSeed: 1,
   },
   {
     id: 'anderson',
@@ -175,7 +183,6 @@ const EMPS: EmpDef[] = [
     setor: 'comercial',
     shift: 'A',
     lunch: 'B',
-    restSeed: 2,
   },
   {
     id: 'danilo',
@@ -183,7 +190,6 @@ const EMPS: EmpDef[] = [
     setor: 'logistica',
     shift: 'A',
     lunch: 'B',
-    restSeed: 3,
   },
   {
     id: 'fabiana',
@@ -191,7 +197,6 @@ const EMPS: EmpDef[] = [
     setor: 'compras',
     shift: 'B',
     lunch: 'A',
-    restSeed: 4,
   },
   { id: 'fatima', name: 'Fatima Abrantes', setor: 'geral', pj: true },
   {
@@ -200,7 +205,6 @@ const EMPS: EmpDef[] = [
     setor: 'comercial',
     shift: 'A',
     lunch: 'B',
-    restSeed: 5,
   },
   {
     id: 'gabriela',
@@ -208,7 +212,6 @@ const EMPS: EmpDef[] = [
     setor: 'logistica',
     shift: 'A',
     lunch: 'B',
-    restSeed: 1,
   },
   {
     id: 'guilherme',
@@ -216,7 +219,6 @@ const EMPS: EmpDef[] = [
     setor: 'faturamento',
     shift: 'A',
     lunch: 'A',
-    restSeed: 2,
   },
   {
     id: 'gustavo',
@@ -224,7 +226,6 @@ const EMPS: EmpDef[] = [
     setor: 'logistica',
     shift: 'Estudantil',
     lunch: 'Estudantil',
-    restSeed: 3,
   },
   {
     id: 'henrique-m',
@@ -232,7 +233,6 @@ const EMPS: EmpDef[] = [
     setor: 'administrativo',
     shift: 'Estudantil',
     lunch: 'Estudantil',
-    restSeed: 4,
   },
   {
     id: 'henrique-q',
@@ -240,7 +240,6 @@ const EMPS: EmpDef[] = [
     setor: 'logistica',
     shift: 'B',
     lunch: 'A',
-    restSeed: 5,
   },
   {
     id: 'marcos',
@@ -248,7 +247,6 @@ const EMPS: EmpDef[] = [
     setor: 'logistica',
     shift: 'A',
     lunch: 'none',
-    restSeed: 1,
   },
   {
     id: 'matheus',
@@ -256,7 +254,6 @@ const EMPS: EmpDef[] = [
     setor: 'administrativo',
     shift: 'Estudantil',
     lunch: 'Estudantil',
-    restSeed: 2,
   },
   {
     id: 'rafaela',
@@ -264,7 +261,6 @@ const EMPS: EmpDef[] = [
     setor: 'logistica',
     shift: 'A',
     lunch: 'A',
-    restSeed: 3,
   },
   {
     id: 'thiago',
@@ -272,7 +268,6 @@ const EMPS: EmpDef[] = [
     setor: 'administrativo',
     shift: 'Estudantil',
     lunch: 'Estudantil',
-    restSeed: 4,
   },
   {
     id: 'vanessa',
@@ -280,7 +275,6 @@ const EMPS: EmpDef[] = [
     setor: 'comercial',
     shift: 'A',
     lunch: 'A',
-    restSeed: 5,
   },
   {
     id: 'viviane',
@@ -288,7 +282,6 @@ const EMPS: EmpDef[] = [
     setor: 'comercial',
     shift: 'A',
     lunch: 'A',
-    restSeed: 1,
   },
 ];
 
@@ -340,8 +333,9 @@ export const FOURMED_EMPLOYEES: Employee[] = EMPS.map((e) => {
       lunchEnd: win.lunchEnd,
       end: win.end,
     },
-    restDays5x2: [0, e.restSeed ?? 2] as [number, number],
-    restMode: 'rotativa' as const,
+    // 5x2 FourMed: folga sábado+domingo; almoço alongado → 8h24/dia
+    restDays5x2: [0, 6] as [number, number],
+    restMode: 'fixa' as const,
     shiftCode: code === 'Estudantil' ? 'E' : code,
     turno: turnoFromCode(code),
     pjNoFixedSchedule: false,
