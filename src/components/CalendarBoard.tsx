@@ -305,30 +305,42 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                       );
                     }
                     if (empSched.shift) {
+                      const satPlantao =
+                        da.dayOfWeek === 6 &&
+                        (store.saturdayRotationEmployeeIds?.length ?? 0) > 0;
                       return (
                         <div className="flex-1 flex flex-col justify-center gap-1 py-1">
                           <div
                             className="px-2 py-1 rounded-md border text-[10px] font-bold text-slate-800 text-center"
                             style={{
-                              backgroundColor: `${empSched.cargo.color}33`,
-                              borderColor: empSched.cargo.color,
+                              backgroundColor: satPlantao
+                                ? '#dbeafe'
+                                : `${empSched.cargo.color}33`,
+                              borderColor: satPlantao
+                                ? '#2563eb'
+                                : empSched.cargo.color,
                             }}
                           >
-                            {empSched.shift.start}–{empSched.shift.end}
+                            {satPlantao
+                              ? 'Plantão'
+                              : `${empSched.shift.start}–${empSched.shift.end}`}
                           </div>
-                          {empSched.shift.lunchStart &&
+                          {!satPlantao &&
+                            empSched.shift.lunchStart &&
                             empSched.shift.lunchEnd && (
                               <div className="text-[9px] text-slate-400 text-center">
                                 Almoço {empSched.shift.lunchStart}–
                                 {empSched.shift.lunchEnd}
                               </div>
                             )}
-                          <div className="text-[10px] font-semibold text-slate-600 text-center">
-                            {formatMinutesToDuration(empSched.workedMinutes)}
-                            {empSched.isOvertime && (
-                              <span className="ml-1 text-amber-600">HE</span>
-                            )}
-                          </div>
+                          {!satPlantao && (
+                            <div className="text-[10px] font-semibold text-slate-600 text-center">
+                              {formatMinutesToDuration(empSched.workedMinutes)}
+                              {empSched.isOvertime && (
+                                <span className="ml-1 text-amber-600">HE</span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     }
@@ -609,8 +621,11 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                                   </span>
                                 ) : row.shift ? (
                                   <span className="font-mono text-[11px]">
-                                    {row.shift.start}–{row.shift.end} ·{' '}
-                                    {formatMinutesToDuration(row.workedMinutes)}
+                                    {selectedAnalysis.dayOfWeek === 6 &&
+                                    (store.saturdayRotationEmployeeIds
+                                      ?.length ?? 0) > 0
+                                      ? 'Plantão'
+                                      : `${row.shift.start}–${row.shift.end} · ${formatMinutesToDuration(row.workedMinutes)}`}
                                   </span>
                                 ) : null}
                               </div>

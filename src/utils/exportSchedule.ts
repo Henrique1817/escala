@@ -283,6 +283,15 @@ function buildEmployeeDayCells(params: {
         if (da.dayOfWeek === 0) {
           return `<td class="cell-sun"><span class="badge-off">FOLGA</span></td>`;
         }
+        // FourMed / plantão de sábado: mostra rótulo em vez do horário
+        const satPlantao =
+          da.dayOfWeek === 6 &&
+          (store.saturdayRotationEmployeeIds?.length ?? 0) > 0;
+        if (satPlantao) {
+          return `<td class="cell-band cell-plantao">
+            <span class="badge-plantao">Plantão</span>
+          </td>`;
+        }
         const band = classifyVisualBandByStart(
           sched.shift.start,
           da.effectiveOpenTime || store.openTime
@@ -847,6 +856,19 @@ export async function exportScheduleToPdf(params: {
       font-weight: 750;
       font-size: 6.8pt;
       letter-spacing: 0.5px;
+      padding: 1.5px 3.5px;
+      border-radius: 1.1mm;
+      white-space: nowrap;
+      line-height: 1.2;
+    }
+    .cell-plantao { background: #eef6ff !important; }
+    .badge-plantao {
+      display: inline-block;
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-weight: 750;
+      font-size: 6.8pt;
+      letter-spacing: 0.3px;
       padding: 1.5px 3.5px;
       border-radius: 1.1mm;
       white-space: nowrap;
@@ -1563,6 +1585,12 @@ export function exportScheduleToCsv(params: {
           sched
         );
         if (da.dayOfWeek === 0) return 'FOLGA';
+        if (
+          da.dayOfWeek === 6 &&
+          (store.saturdayRotationEmployeeIds?.length ?? 0) > 0
+        ) {
+          return 'Plantão';
+        }
         const lunchText =
           sched.shift.lunchStart && sched.shift.lunchEnd
             ? ` (Almoço ${sched.shift.lunchStart}-${sched.shift.lunchEnd})`

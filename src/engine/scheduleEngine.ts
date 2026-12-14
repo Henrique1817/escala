@@ -1615,8 +1615,14 @@ export function analyzeDay(params: {
     }
 
     const workedMinutes = getWorkedMinutes(shift);
-    const shiftLabel =
-      dayOfWeek === 6 ? `S${emp.shiftCode}` : emp.shiftCode || '1';
+    const satPlantao =
+      dayOfWeek === 6 &&
+      (store.saturdayRotationEmployeeIds?.length ?? 0) > 0;
+    const shiftLabel = satPlantao
+      ? 'Plantão'
+      : dayOfWeek === 6
+        ? `S${emp.shiftCode}`
+        : emp.shiftCode || '1';
 
     return {
       employee: emp,
@@ -1627,7 +1633,7 @@ export function analyzeDay(params: {
       isOvertime,
       shift,
       workedMinutes,
-      shiftLabel: isOvertime ? `${shiftLabel}+` : shiftLabel,
+      shiftLabel: isOvertime && !satPlantao ? `${shiftLabel}+` : shiftLabel,
       coversCargoId: override?.coversCargoId,
     };
   });
