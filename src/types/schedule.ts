@@ -21,6 +21,33 @@ export type ScenarioType =
   | 'contratacao_hora_extra'
   | 'menos_horario';
 
+/** Motivo de ausência no dia (isOff). Legado sem reason = folga/manual. */
+export type AbsenceReason = 'folga' | 'ferias' | 'atestado' | 'outro';
+
+export type VacationStatus = 'planejado' | 'confirmado' | 'cancelado';
+
+/** Workspace = empresa (tenant lógico). */
+export interface CompanyMeta {
+  workspaceId: string;
+  slug: string;
+  name: string;
+}
+
+export interface VacationPeriod {
+  id: string;
+  employeeId: string;
+  storeId: string;
+  /** ISO date YYYY-MM-DD */
+  startDate: string;
+  /** ISO date YYYY-MM-DD (inclusive) */
+  endDate: string;
+  /** Dias corridos no intervalo (inclusive) */
+  days: number;
+  parcel?: number;
+  status: VacationStatus;
+  notes?: string;
+}
+
 export interface Setor {
   id: string;
   name: string;
@@ -65,6 +92,8 @@ export interface Schedule6x1Config extends ShiftWindow {
 export interface Employee {
   id: string;
   name: string;
+  /** Loja à qual o colaborador pertence */
+  storeId: string;
   setorId: string;
   cargoId: string;
   contractType: ContractType;
@@ -128,12 +157,21 @@ export interface StoreConfig {
   holidays: number[];
   /** Dias da semana em que a loja não abre (0=Dom … 6=Sáb). Padrão: [0] */
   closedWeekdays?: number[];
+  /**
+   * Dias do mês com folga coletiva (loja fechada para a equipe).
+   * Se omitido: legado — dia 25 é coletivo somente se estiver em `holidays`.
+   */
+  teamWideOffDays?: number[];
   /** Curva de demanda/vendas por hora (07h até 22h -> 16 valores) */
   demandCurve: number[];
+  /** Máx. pessoas do mesmo cargo em férias no mesmo dia (UI anual). */
+  maxSimultaneousVacationsPerCargo?: number;
 }
 
 export interface DayEmployeeOverride {
   isOff?: boolean;
+  /** Motivo quando isOff; ausente = folga/manual (legado) */
+  reason?: AbsenceReason;
   customShift?: ShiftWindow;
   isOvertime?: boolean;
   /** Quando um PJ/colaborador cobre lacuna de outro cargo obrigatório */
@@ -149,11 +187,13 @@ export interface DayEmployeeSchedule {
   cargo: Cargo;
   setor: Setor;
   isOff: boolean;
+  /** Motivo da folga/ausência quando isOff */
+  absenceReason?: AbsenceReason;
   isPjFlexible: boolean;
   isOvertime: boolean;
   shift: ShiftWindow | null;
   workedMinutes: number;
-  shiftLabel: string; // "1", "2", "F", "S1", "PJ"
+  shiftLabel: string; // "1", "2", "F", "FE", "S1", "PJ"
   /** Cargo obrigatório que esta pessoa está cobrindo além do próprio (auto-cobertura) */
   coversCargoId?: string;
 }

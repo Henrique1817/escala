@@ -160,7 +160,9 @@ export const MonthlyGrid: React.FC<MonthlyGridProps> = ({
                               >
                                 <span
                                   className={`inline-block min-w-[20px] py-0.5 rounded text-[11px] ${
-                                    sched?.isOff
+                                    sched?.absenceReason === 'ferias'
+                                      ? 'text-amber-800 font-bold bg-amber-100'
+                                      : sched?.isOff
                                       ? 'text-slate-400'
                                       : sched?.isPjFlexible && !sched.shift
                                       ? 'text-purple-600 font-semibold'
@@ -168,6 +170,11 @@ export const MonthlyGrid: React.FC<MonthlyGridProps> = ({
                                       ? 'text-amber-700 font-bold bg-amber-50'
                                       : 'text-slate-800 font-semibold'
                                   }`}
+                                  title={
+                                    sched?.absenceReason === 'ferias'
+                                      ? 'Férias'
+                                      : undefined
+                                  }
                                 >
                                   {sched?.shiftLabel ?? '-'}
                                 </span>

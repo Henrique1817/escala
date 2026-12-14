@@ -1,0 +1,367 @@
+import {
+  Cargo,
+  DayOverridesMap,
+  Employee,
+  Schedule6x1Config,
+  Setor,
+  StoreConfig,
+  VacationPeriod,
+  WorkTurno,
+} from '../types/schedule';
+
+/** Mantém alinhado a DATA_SEED_VERSION em initialData.ts */
+const FOURMED_SEED_VERSION = 10;
+
+/** Workspace slug da FourMed (empresa isolada). */
+export const FOURMED_SLUG = 'fourmed';
+
+export type FourMedShiftCode = 'A' | 'B' | 'Estudantil';
+
+/** Janelas oficiais de turno + almoço FourMed. */
+export const FOURMED_SHIFTS: Record<
+  FourMedShiftCode,
+  { start: string; lunchStart: string; lunchEnd: string; end: string }
+> = {
+  A: {
+    start: '08:00',
+    lunchStart: '11:50',
+    lunchEnd: '13:26',
+    end: '18:00',
+  },
+  B: {
+    start: '09:00',
+    lunchStart: '13:26',
+    lunchEnd: '15:02',
+    end: '19:00',
+  },
+  Estudantil: {
+    start: '08:00',
+    lunchStart: '13:26',
+    lunchEnd: '14:32',
+    end: '17:30',
+  },
+};
+
+function shiftWindow(
+  code: FourMedShiftCode,
+  lunch: FourMedShiftCode | 'none' = code
+): Schedule6x1Config {
+  const base = FOURMED_SHIFTS[code];
+  const lunchWin =
+    lunch === 'none'
+      ? { lunchStart: '', lunchEnd: '' }
+      : {
+          lunchStart: FOURMED_SHIFTS[lunch].lunchStart,
+          lunchEnd: FOURMED_SHIFTS[lunch].lunchEnd,
+        };
+  return {
+    start: base.start,
+    end: base.end,
+    ...lunchWin,
+    weeklyHours: 44,
+    restDayOfWeek: 0,
+  };
+}
+
+function turnoFromCode(code: FourMedShiftCode): WorkTurno {
+  if (code === 'B') return 'tarde';
+  return 'manha';
+}
+
+const P = 'fourmed';
+
+export const FOURMED_STORE: StoreConfig = {
+  id: `${P}-store-1`,
+  name: 'FourMed',
+  openTime: '08:00',
+  closeTime: '19:00',
+  saturdayOpenTime: '08:00',
+  saturdayCloseTime: '13:00',
+  minPeople: 2,
+  targetWeeklyHours5x2: 42,
+  overtimeHourlyMultiplier: 1.5,
+  overtimeSundayMultiplier: 2.0,
+  maxOvertimeHoursPerDay: 2,
+  holidays: [],
+  closedWeekdays: [0],
+  teamWideOffDays: [],
+  demandCurve: [
+    1.5, 2.8, 4.0, 5.2, 5.5, 5.0, 4.2, 3.8, 4.0, 4.5, 5.0, 5.5, 5.2, 4.0, 2.5,
+    1.5,
+  ],
+  maxSimultaneousVacationsPerCargo: 1,
+};
+
+/** Setores FourMed — cargos detalhados entram depois. */
+export const FOURMED_SETORES: Setor[] = [
+  {
+    id: `${P}-setor-logistica`,
+    name: 'Logística',
+    color: '#2563EB',
+    description: 'Recebimento, separação e expedição',
+  },
+  {
+    id: `${P}-setor-comercial`,
+    name: 'Comercial',
+    color: '#059669',
+    description: 'Vendas e atendimento comercial',
+  },
+  {
+    id: `${P}-setor-compras`,
+    name: 'Compras',
+    color: '#D97706',
+    description: 'Suprimentos e compras',
+  },
+  {
+    id: `${P}-setor-faturamento`,
+    name: 'Faturamento',
+    color: '#7C3AED',
+    description: 'Notas e faturamento',
+  },
+  {
+    id: `${P}-setor-administrativo`,
+    name: 'Administrativo',
+    color: '#64748B',
+    description: 'Administração e backoffice',
+  },
+  {
+    id: `${P}-setor-geral`,
+    name: 'Geral',
+    color: '#94A3B8',
+    description: 'Apoio / PJ sem setor fixo',
+  },
+];
+
+/** Cargo placeholder por setor (substituir quando houver cargos reais). */
+export const FOURMED_CARGOS: Cargo[] = FOURMED_SETORES.map((s) => ({
+  id: s.id.replace('-setor-', '-cargo-'),
+  setorId: s.id,
+  name: `Colaborador · ${s.name}`,
+  color: s.color,
+  requiredWhileOpen: s.id !== `${P}-setor-geral`,
+  minPerHour: s.id === `${P}-setor-geral` ? 0 : 1,
+  requiredDailyMin: s.id === `${P}-setor-geral` ? 0 : 1,
+  alertLunchWithoutCover: false,
+}));
+
+function cargoForSetor(setorKey: string): { setorId: string; cargoId: string } {
+  const setorId = `${P}-setor-${setorKey}`;
+  const cargoId = `${P}-cargo-${setorKey}`;
+  return { setorId, cargoId };
+}
+
+type EmpDef = {
+  id: string;
+  name: string;
+  setor: string;
+  shift?: FourMedShiftCode;
+  lunch?: FourMedShiftCode | 'none';
+  pj?: boolean;
+  restSeed?: number;
+};
+
+const EMPS: EmpDef[] = [
+  {
+    id: 'abner',
+    name: 'Abner Rodrigues',
+    setor: 'logistica',
+    shift: 'A',
+    lunch: 'A',
+    restSeed: 1,
+  },
+  {
+    id: 'anderson',
+    name: 'Anderson Marques',
+    setor: 'comercial',
+    shift: 'A',
+    lunch: 'B',
+    restSeed: 2,
+  },
+  {
+    id: 'danilo',
+    name: 'Danilo Silva',
+    setor: 'logistica',
+    shift: 'A',
+    lunch: 'B',
+    restSeed: 3,
+  },
+  {
+    id: 'fabiana',
+    name: 'Fabiana Fontana',
+    setor: 'compras',
+    shift: 'B',
+    lunch: 'A',
+    restSeed: 4,
+  },
+  { id: 'fatima', name: 'Fatima Abrantes', setor: 'geral', pj: true },
+  {
+    id: 'felipe',
+    name: 'Felipe Torres',
+    setor: 'comercial',
+    shift: 'A',
+    lunch: 'B',
+    restSeed: 5,
+  },
+  {
+    id: 'gabriela',
+    name: 'Gabriela Santarelli',
+    setor: 'logistica',
+    shift: 'A',
+    lunch: 'B',
+    restSeed: 1,
+  },
+  {
+    id: 'guilherme',
+    name: 'Guilherme Pinheiro',
+    setor: 'faturamento',
+    shift: 'A',
+    lunch: 'A',
+    restSeed: 2,
+  },
+  {
+    id: 'gustavo',
+    name: 'Gustavo Vergilio',
+    setor: 'logistica',
+    shift: 'Estudantil',
+    lunch: 'Estudantil',
+    restSeed: 3,
+  },
+  {
+    id: 'henrique-m',
+    name: 'Henrique Miguel',
+    setor: 'administrativo',
+    shift: 'Estudantil',
+    lunch: 'Estudantil',
+    restSeed: 4,
+  },
+  {
+    id: 'henrique-q',
+    name: 'Henrique Queiroz',
+    setor: 'logistica',
+    shift: 'B',
+    lunch: 'A',
+    restSeed: 5,
+  },
+  {
+    id: 'marcos',
+    name: 'Marcos Vinicius',
+    setor: 'logistica',
+    shift: 'A',
+    lunch: 'none',
+    restSeed: 1,
+  },
+  {
+    id: 'matheus',
+    name: 'Matheus Regio',
+    setor: 'administrativo',
+    shift: 'Estudantil',
+    lunch: 'Estudantil',
+    restSeed: 2,
+  },
+  {
+    id: 'rafaela',
+    name: 'Rafaela Oliveira',
+    setor: 'logistica',
+    shift: 'A',
+    lunch: 'A',
+    restSeed: 3,
+  },
+  {
+    id: 'thiago',
+    name: 'Thiago Regio',
+    setor: 'administrativo',
+    shift: 'Estudantil',
+    lunch: 'Estudantil',
+    restSeed: 4,
+  },
+  {
+    id: 'vanessa',
+    name: 'Vanessa Souza',
+    setor: 'comercial',
+    shift: 'A',
+    lunch: 'A',
+    restSeed: 5,
+  },
+  {
+    id: 'viviane',
+    name: 'Viviane Aparecida',
+    setor: 'comercial',
+    shift: 'A',
+    lunch: 'A',
+    restSeed: 1,
+  },
+];
+
+export const FOURMED_EMPLOYEES: Employee[] = EMPS.map((e) => {
+  const { setorId, cargoId } = cargoForSetor(e.setor);
+  if (e.pj) {
+    return {
+      id: `${P}-emp-${e.id}`,
+      name: e.name,
+      storeId: FOURMED_STORE.id,
+      setorId,
+      cargoId,
+      contractType: 'PJ' as const,
+      salary: 0,
+      cltChargesPct: 0,
+      current6x1: {
+        start: '08:00',
+        lunchStart: '',
+        lunchEnd: '',
+        end: '18:00',
+        weeklyHours: 40,
+        restDayOfWeek: 0,
+      },
+      restDays5x2: [0, 0] as [number, number],
+      restMode: 'fixa' as const,
+      shiftCode: 'PJ',
+      turno: 'manha' as WorkTurno,
+      pjNoFixedSchedule: true,
+      pjAvailability: 'Flexível · sem horário fixo',
+      allowOvertime: false,
+    };
+  }
+  const code = e.shift ?? 'A';
+  const lunch = e.lunch ?? code;
+  const win = shiftWindow(code, lunch);
+  return {
+    id: `${P}-emp-${e.id}`,
+    name: e.name,
+    storeId: FOURMED_STORE.id,
+    setorId,
+    cargoId,
+    contractType: 'CLT' as const,
+    salary: 0,
+    cltChargesPct: 0,
+    current6x1: win,
+    optimizedShift5x2: {
+      start: win.start,
+      lunchStart: win.lunchStart,
+      lunchEnd: win.lunchEnd,
+      end: win.end,
+    },
+    restDays5x2: [0, e.restSeed ?? 2] as [number, number],
+    restMode: 'rotativa' as const,
+    shiftCode: code === 'Estudantil' ? 'E' : code,
+    turno: turnoFromCode(code),
+    pjNoFixedSchedule: false,
+    allowOvertime: true,
+  };
+});
+
+export function buildFourMedSeed() {
+  return {
+    seedVersion: FOURMED_SEED_VERSION,
+    store: FOURMED_STORE,
+    stores: [FOURMED_STORE],
+    activeStoreId: FOURMED_STORE.id,
+    setores: FOURMED_SETORES,
+    cargos: FOURMED_CARGOS,
+    employees: FOURMED_EMPLOYEES,
+    overrides: {} as DayOverridesMap,
+    vacationPeriods: [] as VacationPeriod[],
+    scheduleMode: '5x2' as const,
+    year: 2026,
+    monthIndex: 11,
+  };
+}

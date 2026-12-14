@@ -165,7 +165,7 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
       ? cargos
       : cargos.filter((c) => c.setorId === selectedSetorId);
 
-  // PJ farmacêutico fica no cargo Farmacêutico (não em seção separada)
+  // Farmacêutico (PJ) no final da lista; demais cargos na ordem cadastrada
   const timelineSections: {
     key: string;
     name: string;
@@ -173,6 +173,12 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
     rows: DayEmployeeSchedule[];
     gapName?: string;
   }[] = visibleCargos
+    .slice()
+    .sort((a, b) => {
+      const aFarma = /farmac|farma/i.test(a.name) || /farma/i.test(a.id) ? 1 : 0;
+      const bFarma = /farmac|farma/i.test(b.name) || /farma/i.test(b.id) ? 1 : 0;
+      return aFarma - bFarma;
+    })
     .map((cargo) => {
       const rows = analysis.schedules
         .filter((s) => s.cargo.id === cargo.id)
@@ -724,18 +730,48 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                             </div>
                           ) : row.isOff ? (
                             <div
-                              onClick={() =>
-                                !emp.isSimulatedHire &&
-                                onToggleDayOff(emp.id, analysis.day)
+                              onClick={() => {
+                                if (row.absenceReason === 'ferias') return;
+                                if (!emp.isSimulatedHire) {
+                                  onToggleDayOff(emp.id, analysis.day);
+                                }
+                              }}
+                              className={`w-full h-5 rounded flex items-center ${
+                                row.absenceReason === 'ferias'
+                                  ? 'cursor-default'
+                                  : 'cursor-pointer'
+                              }`}
+                              title={
+                                row.absenceReason === 'ferias'
+                                  ? 'Férias (somente pelo período)'
+                                  : 'Clique para escalar este colaborador hoje'
                               }
-                              className="w-full h-5 rounded flex items-center cursor-pointer"
-                              title="Clique para escalar este colaborador hoje"
                             >
-                              <div className="w-[10%] h-full hatched-bg rounded-l" />
-                              <span className="px-2 text-[11px] font-medium text-slate-400">
-                                Folga (clique para escalar)
+                              <div
+                                className={`w-[10%] h-full rounded-l ${
+                                  row.absenceReason === 'ferias'
+                                    ? 'bg-amber-200'
+                                    : 'hatched-bg'
+                                }`}
+                              />
+                              <span
+                                className={`px-2 text-[11px] font-medium ${
+                                  row.absenceReason === 'ferias'
+                                    ? 'text-amber-800'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                {row.absenceReason === 'ferias'
+                                  ? 'Férias'
+                                  : 'Folga (clique para escalar)'}
                               </span>
-                              <div className="flex-1 h-full hatched-bg rounded-r" />
+                              <div
+                                className={`flex-1 h-full rounded-r ${
+                                  row.absenceReason === 'ferias'
+                                    ? 'bg-amber-200'
+                                    : 'hatched-bg'
+                                }`}
+                              />
                             </div>
                           ) : activeShift ? (
                             <div className="w-full h-6 relative">

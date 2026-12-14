@@ -100,6 +100,7 @@ export const QuickPjCoverModal: React.FC<QuickPjCoverModalProps> = ({
     const newEmp: Employee = {
       id: `emp-pj-${Date.now()}`,
       name: newName.trim() || `PJ ${selectedCargoName}`,
+      storeId: employees[0]?.storeId ?? 'store-1',
       setorId,
       cargoId,
       contractType: 'PJ',

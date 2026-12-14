@@ -8,6 +8,7 @@ Projeto remoto: **escala** (`zufvvudijgtvvtupycoi`, sa-east-1).
 |--------|------|
 | `20261211135918` | `create_escala_schema` — tabelas, RLS, grants, triggers |
 | `20261211140644` | `fix_set_updated_at_search_path` — `search_path` na função |
+| `20261214175134` | `multi_store_vacations` — N lojas/workspace, `store_id`, `reason`, `vacation_periods` |
 
 Estas pastas espelham o histórico em `supabase_migrations.schema_migrations`.
 **Não altere arquivos já aplicados**; crie uma migration nova.

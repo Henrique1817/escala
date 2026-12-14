@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   Cargo,
+  CompanyMeta,
   Employee,
   ScheduleMode,
   Setor,
@@ -25,10 +26,23 @@ import {
 import { MONTH_NAMES } from '../utils/time';
 import { CustomSelect } from './CustomSelect';
 
-export type ActiveView = 'calendar' | 'timeline' | 'team' | 'analytics';
+export type ActiveView =
+  | 'calendar'
+  | 'timeline'
+  | 'team'
+  | 'analytics'
+  | 'vacations';
 
 interface TopHeaderProps {
   store: StoreConfig;
+  stores?: StoreConfig[];
+  activeStoreId?: string;
+  onSelectStore?: (storeId: string) => void;
+  onAddStore?: () => void;
+  companyName?: string;
+  workspaceSlug?: string;
+  companies?: CompanyMeta[];
+  onSelectCompany?: (slug: string) => void;
   setores: Setor[];
   cargos: Cargo[];
   employees: Employee[];
@@ -60,6 +74,14 @@ interface TopHeaderProps {
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
   store,
+  stores = [],
+  activeStoreId,
+  onSelectStore,
+  onAddStore,
+  companyName,
+  workspaceSlug,
+  companies = [],
+  onSelectCompany,
   setores,
   cargos,
   employees,
@@ -145,12 +167,60 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     </span>
                   )}
                 </div>
-                <button
-                  onClick={onOpenStoreModal}
-                  className="text-[11px] text-slate-500 hover:text-blue-600 transition-colors"
-                >
-                  {store.name} · {store.openTime}–{store.closeTime}
-                </button>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {companies.length > 1 && onSelectCompany ? (
+                    <select
+                      className="text-[11px] border border-slate-200 rounded px-1 py-0.5 text-slate-600 max-w-[140px]"
+                      value={workspaceSlug ?? ''}
+                      onChange={(e) => onSelectCompany(e.target.value)}
+                      title="Empresa (workspace)"
+                    >
+                      {companies.map((c) => (
+                        <option key={c.slug} value={c.slug}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      {companyName ?? store.name}
+                    </span>
+                  )}
+                  <span className="text-[11px] text-slate-300">·</span>
+                  {stores.length > 1 && onSelectStore ? (
+                    <select
+                      className="text-[11px] border border-slate-200 rounded px-1 py-0.5 text-slate-600 max-w-[140px]"
+                      value={activeStoreId ?? store.id}
+                      onChange={(e) => onSelectStore(e.target.value)}
+                      title="Loja"
+                    >
+                      {stores.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <button
+                      onClick={onOpenStoreModal}
+                      className="text-[11px] text-slate-500 hover:text-blue-600 transition-colors"
+                    >
+                      {store.name}
+                    </button>
+                  )}
+                  <span className="text-[11px] text-slate-500">
+                    {store.openTime}–{store.closeTime}
+                  </span>
+                  {onAddStore && (
+                    <button
+                      type="button"
+                      onClick={onAddStore}
+                      className="text-[10px] font-semibold text-blue-600 hover:underline"
+                    >
+                      + loja
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -195,6 +265,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               >
                 <PieChart className="w-3.5 h-3.5" />
                 <span>Análises & Relatórios</span>
+              </button>
+              <button
+                onClick={() => onChangeView('vacations')}
+                className={`h-full px-3 flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors ${activeView === 'vacations'
+                    ? 'border-blue-600 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Férias</span>
               </button>
             </nav>
           </div>

@@ -263,8 +263,6 @@ export function isStoreClosedOnWeekday(
   dayOfWeek: number,
   store: StoreConfig
 ): boolean {
-  // Farmácia não abre domingo — sempre fechado, independente da config
-  if (dayOfWeek === 0) return true;
   const closed = store.closedWeekdays ?? [0];
   return closed.includes(dayOfWeek);
 }
@@ -285,23 +283,28 @@ export function workedMinutesForTotals(
   return Math.max(0, sched.workedMinutes || 0);
 }
 
-/** Só o Natal (dia 25) é folga coletiva. Outros feriados a loja trabalha. */
+/** Legado: Natal costuma ser folga coletiva quando listado em holidays. */
 export const CHRISTMAS_DAY = 25;
 
-/** Natal = folga de todo mundo; demais feriados não fecham a equipe. */
-export function isTeamWideHoliday(_store: StoreConfig, day: number): boolean {
-  return day === CHRISTMAS_DAY;
+function resolveTeamWideOffDays(store: StoreConfig): number[] {
+  if (store.teamWideOffDays) return store.teamWideOffDays;
+  // Legado farmácia: 25 em holidays → folga coletiva
+  return (store.holidays ?? []).includes(CHRISTMAS_DAY) ? [CHRISTMAS_DAY] : [];
+}
+
+/** Folga coletiva configurável por loja (teamWideOffDays / legado Natal). */
+export function isTeamWideHoliday(store: StoreConfig, day: number): boolean {
+  return resolveTeamWideOffDays(store).includes(day);
 }
 
 /**
- * Na semana domingo→sábado que contém o Natal, a 2ª folga de todos é o dia 25
- * (não a folga Mon–Sáb habitual). Outros feriados não entram aqui.
+ * Na semana domingo→sábado, 2ª folga coletiva nos dias team-wide daquela semana.
  */
 export function getTeamHolidaysInSundayWeek(
   year: number,
   monthIndex: number,
   day: number,
-  _store: StoreConfig
+  store: StoreConfig
 ): number[] {
   const dow = getDayOfWeek(year, monthIndex, day);
   const sunday = day - dow;
@@ -311,7 +314,8 @@ export function getTeamHolidaysInSundayWeek(
     const d = sunday + i;
     if (d >= 1 && d <= daysInMonth) inWeek.push(d);
   }
-  return inWeek.includes(CHRISTMAS_DAY) ? [CHRISTMAS_DAY] : [];
+  const teamOff = resolveTeamWideOffDays(store);
+  return inWeek.filter((d) => teamOff.includes(d));
 }
 
 export function clampSecondRestDay(
@@ -325,11 +329,13 @@ export function clampSecondRestDay(
   return pool[1] ?? 2;
 }
 
-/** Normaliza para [0=domingo, segundaFolga∈pool]. */
+/** Normaliza para [0=domingo, segundaFolga∈pool]. [0,0] = sem 2ª folga (farmacêutico). */
 export function normalizeRestDays5x2(
   rest: [number, number],
   mode: ScheduleMode = '5x2'
 ): [number, number] {
+  // Sem 2ª folga explícita (farmacêutico / todos os dias)
+  if (rest[0] === 0 && rest[1] === 0) return [0, 0];
   const pool = getSecondRestDayPool(mode);
   const rotatingRaw = rest.find((d) => d !== 0) ?? rest[1] ?? 2;
   const rotating =
@@ -1313,16 +1319,23 @@ export function analyzeDay(params: {
           coversCargoId: override.coversCargoId,
         };
       }
+      const pjOff = override?.isOff ?? false;
+      const pjVac = pjOff && override?.reason === 'ferias';
       return {
         employee: emp,
         cargo,
         setor,
-        isOff: override?.isOff ?? false,
+        isOff: pjOff,
+        absenceReason: pjVac
+          ? 'ferias'
+          : pjOff
+            ? override?.reason ?? 'folga'
+            : undefined,
         isPjFlexible: true,
         isOvertime: false,
         shift: null,
         workedMinutes: 0,
-        shiftLabel: override?.isOff ? 'F' : 'PJ',
+        shiftLabel: pjVac ? 'FE' : pjOff ? 'F' : 'PJ',
       };
     }
 
@@ -1373,6 +1386,14 @@ export function analyzeDay(params: {
       }
     }
 
+    // Férias confirmadas são imutáveis (HE/otimizador não convocam)
+    const onVacation = isOff && override?.reason === 'ferias';
+    const absenceReason = onVacation
+      ? ('ferias' as const)
+      : isOff
+        ? override?.reason ?? ('folga' as const)
+        : undefined;
+
     // No cenário hora_extra ou contratacao_hora_extra, se for dia crítico, reduz folgas ou estende turno
     let isOvertime = override?.isOvertime ?? false;
     const canDoOvertime =
@@ -1384,6 +1405,7 @@ export function analyzeDay(params: {
       store
     );
     if (
+      !onVacation &&
       isFiveByTwoMode(mode) &&
       canDoOvertime &&
       (scenario === 'hora_extra' || scenario === 'contratacao_hora_extra') &&
@@ -1403,11 +1425,12 @@ export function analyzeDay(params: {
         cargo,
         setor,
         isOff: true,
+        absenceReason,
         isPjFlexible: false,
         isOvertime: false,
         shift: null,
         workedMinutes: 0,
-        shiftLabel: 'F',
+        shiftLabel: onVacation ? 'FE' : 'F',
       };
     }
 
@@ -1896,6 +1919,18 @@ export function optimizeSchedule(params: {
   );
   let pjAllocationsCount = 0;
 
+  // Preserva overrides de férias (imutáveis)
+  for (const [empId, byDay] of Object.entries(overrides ?? {})) {
+    for (const [dayKey, ov] of Object.entries(byDay ?? {})) {
+      if (ov?.reason === 'ferias' && ov.isOff) {
+        newOverrides[empId] = {
+          ...(newOverrides[empId] || {}),
+          [Number(dayKey)]: { ...ov },
+        };
+      }
+    }
+  }
+
   if (flexPjs.length > 0) {
     // 2A) Cargos obrigatórios com PJs flexíveis (ex: Farmacêutico PJ) cobrem 100% do horário da loja
     const requiredCargos = cargos.filter((c) => c.requiredWhileOpen);
@@ -1907,14 +1942,18 @@ export function optimizeSchedule(params: {
         const dow = getDayOfWeek(year, monthIndex, d);
         const isHol = isTeamWideHoliday(store, d);
         if (isStoreClosedOnWeekday(dow, store) || isHol) {
-          newOverrides[cargoPjs[0].id] = {
-            ...(newOverrides[cargoPjs[0].id] || {}),
-            [d]: { isOff: true },
-          };
-          newOverrides[cargoPjs[1].id] = {
-            ...(newOverrides[cargoPjs[1].id] || {}),
-            [d]: { isOff: true },
-          };
+          for (const pj of cargoPjs.slice(0, 2)) {
+            if (overrides[pj.id]?.[d]?.reason === 'ferias') continue;
+            newOverrides[pj.id] = {
+              ...(newOverrides[pj.id] || {}),
+              [d]: { isOff: true },
+            };
+          }
+          continue;
+        }
+        if (
+          cargoPjs.some((pj) => overrides[pj.id]?.[d]?.reason === 'ferias')
+        ) {
           continue;
         }
         const dOpen = dow === 6 ? satOpen : storeOpen;
@@ -2067,5 +2106,68 @@ export function optimizeSchedule(params: {
     alertsBefore,
     alertsAfter,
     pjAllocationsCount,
+  };
+}
+
+export interface DateRangeCoverageSummary {
+  days: DayAnalysis[];
+  totalAlerts: number;
+  daysWithCriticalGaps: number;
+  vacationHeadcountByDay: Record<number, number>;
+  avgCoveragePct: number;
+}
+
+/** Agrega analyzeDay no intervalo (mês/escala) para impacto de férias. */
+export function analyzeDateRange(params: {
+  year: number;
+  monthIndex: number;
+  store: StoreConfig;
+  setores: Setor[];
+  cargos: Cargo[];
+  employees: Employee[];
+  mode: ScheduleMode;
+  scenario: ScenarioType;
+  overrides: DayOverridesMap;
+  days?: number[];
+}): DateRangeCoverageSummary {
+  const days =
+    params.days ?? getScheduleDays(params.year, params.monthIndex);
+  const analyses = days.map((day) =>
+    analyzeDay({ ...params, day })
+  );
+  let totalAlerts = 0;
+  let daysWithCriticalGaps = 0;
+  let coverageSum = 0;
+  const vacationHeadcountByDay: Record<number, number> = {};
+
+  for (const a of analyses) {
+    totalAlerts += a.alertCount;
+    if (a.criticalGaps.some((g) => g.intervals.length > 0)) {
+      daysWithCriticalGaps += 1;
+    }
+    vacationHeadcountByDay[a.day] = a.schedules.filter(
+      (s) => s.isOff && s.absenceReason === 'ferias'
+    ).length;
+    const openHours = a.hourlyCoverage.filter((h) => {
+      const m = h.hour * 60;
+      const o = parseTimeToMinutes(a.effectiveOpenTime);
+      const c = parseTimeToMinutes(a.effectiveCloseTime);
+      return c > o && m >= o && m < c;
+    });
+    if (openHours.length === 0) continue;
+    const ok = openHours.filter((h) => h.total >= params.store.minPeople).length;
+    coverageSum += ok / openHours.length;
+  }
+
+  const openDays = analyses.filter(
+    (a) => a.effectiveOpenTime !== '00:00'
+  ).length;
+
+  return {
+    days: analyses,
+    totalAlerts,
+    daysWithCriticalGaps,
+    vacationHeadcountByDay,
+    avgCoveragePct: openDays ? (coverageSum / openDays) * 100 : 100,
   };
 }

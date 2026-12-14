@@ -600,7 +600,13 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                                     Sem horário fixo
                                   </span>
                                 ) : row.isOff ? (
-                                  <span>Folga programada</span>
+                                  <span>
+                                    {row.absenceReason === 'ferias'
+                                      ? 'Férias'
+                                      : row.absenceReason === 'atestado'
+                                        ? 'Atestado'
+                                        : 'Folga programada'}
+                                  </span>
                                 ) : row.shift ? (
                                   <span className="font-mono text-[11px]">
                                     {row.shift.start}–{row.shift.end} ·{' '}

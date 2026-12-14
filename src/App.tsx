@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cargo,
+  CompanyMeta,
   DayOverridesMap,
   Employee,
   ScenarioType,
@@ -10,6 +11,7 @@ import {
   Setor,
   ShiftWindow,
   StoreConfig,
+  VacationPeriod,
 } from './types/schedule';
 import {
   DATA_SEED_VERSION,
@@ -20,12 +22,29 @@ import {
   INITIAL_STORE,
 } from './data/initialData';
 import { isSupabaseConfigured } from './lib/supabase';
-import { loadWorkspaceFromDb, saveWorkspaceToDb } from './lib/db';
 import {
+  getActiveStore,
+  listWorkspaceCompanies,
+  loadWorkspaceFromDb,
+  normalizeWorkspaceSnapshot,
+  saveWorkspaceToDb,
+  type WorkspaceSnapshot,
+} from './lib/db';
+import {
+  DEFAULT_WORKSPACE_SLUG,
+  resolveWorkspaceSlug,
+  setWorkspaceSlug,
+} from './lib/workspaceSlug';
+import {
+  employeesForStore,
+  isVacationLockedOverride,
+  reconcileVacationOverrides,
+} from './domain/vacations';
+import {
+  adaptShiftToDailyWorkMin,
   applyAiSchedulePlan,
   bandFromTurno,
   buildAiSchedulePromptPayload,
-  buildBandShift,
   dailyWorkMinutesForMode,
   inferTurnoFromShift,
   type AiSchedulePlan,
@@ -66,6 +85,7 @@ import {
   QuickPjCoverModal,
   QuickPjCoverRequest,
 } from './components/QuickPjCoverModal';
+import { VacationAnnualView } from './components/VacationAnnualView';
 
 const STORAGE_KEY = `simulador_escala_5x2_v${DATA_SEED_VERSION}`;
 const LEGACY_STORAGE_KEYS = [
@@ -78,10 +98,13 @@ const LEGACY_STORAGE_KEYS = [
 
 interface AppSnapshot {
   store: StoreConfig;
+  stores: StoreConfig[];
+  activeStoreId: string;
   setores: Setor[];
   cargos: Cargo[];
   employees: Employee[];
   overrides: DayOverridesMap;
+  vacationPeriods: VacationPeriod[];
   seedVersion?: number;
 }
 
@@ -103,28 +126,60 @@ function buildSeedSnapshot(): AppSnapshot {
   return {
     seedVersion: DATA_SEED_VERSION,
     store: INITIAL_STORE,
+    stores: [INITIAL_STORE],
+    activeStoreId: INITIAL_STORE.id,
     setores: INITIAL_SETORES,
     cargos: INITIAL_CARGOS,
     employees: INITIAL_EMPLOYEES,
     overrides: INITIAL_OVERRIDES,
+    vacationPeriods: [],
+  };
+}
+
+function toAppSnapshot(
+  raw: Partial<WorkspaceSnapshot> & { store?: StoreConfig }
+): AppSnapshot {
+  const n = normalizeWorkspaceSnapshot(raw);
+  if (!n) {
+    return buildSeedSnapshot();
+  }
+  return {
+    seedVersion: n.seedVersion,
+    store: getActiveStore(n),
+    stores: n.stores,
+    activeStoreId: n.activeStoreId,
+    setores: n.setores,
+    cargos: n.cargos,
+    employees: n.employees,
+    overrides: n.overrides,
+    vacationPeriods: n.vacationPeriods,
   };
 }
 
 function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
   // Cargos e lista de funcionários: só o que já está salvo — sem recriar demo/antigos
   const cargos = snapshot.cargos;
-  const store = {
-    ...snapshot.store,
-    openTime:
-      snapshot.store.openTime === '08:00' ? '07:50' : snapshot.store.openTime,
-    // Sábado da farmácia: 08:00–20:00 (dois turnos de 6h)
+  const baseStores =
+    snapshot.stores?.length
+      ? snapshot.stores
+      : snapshot.store
+        ? [snapshot.store]
+        : [INITIAL_STORE];
+  const stores = baseStores.map((st) => ({
+    ...st,
+    openTime: st.openTime === '08:00' ? '07:50' : st.openTime,
     saturdayOpenTime:
-      snapshot.store.saturdayOpenTime === '09:00'
+      st.saturdayOpenTime === '09:00'
         ? '08:00'
-        : snapshot.store.saturdayOpenTime ?? '08:00',
-    saturdayCloseTime: snapshot.store.saturdayCloseTime ?? '20:00',
-    closedWeekdays: snapshot.store.closedWeekdays ?? [0],
-  };
+        : (st.saturdayOpenTime ?? '08:00'),
+    saturdayCloseTime: st.saturdayCloseTime ?? '20:00',
+    closedWeekdays: st.closedWeekdays ?? [0],
+  }));
+  const activeStoreId =
+    snapshot.activeStoreId && stores.some((x) => x.id === snapshot.activeStoreId)
+      ? snapshot.activeStoreId
+      : stores[0].id;
+  const store = stores.find((x) => x.id === activeStoreId) ?? stores[0];
 
   const employees = snapshot.employees.map((e) => {
     const start = e.current6x1?.start ?? store.openTime;
@@ -156,6 +211,7 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       // Nunca altera cargo/setor/nome
       id: e.id,
       name: e.name,
+      storeId: e.storeId || store.id,
       cargoId: e.cargoId,
       setorId: e.setorId,
       restDays5x2: normalizeRestDays5x2(e.restDays5x2),
@@ -202,21 +258,25 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     overrides[empId] = days;
   }
 
-  return { ...snapshot, store, cargos, employees: spaced, overrides };
+  return {
+    ...snapshot,
+    store,
+    stores,
+    activeStoreId,
+    cargos,
+    employees: spaced,
+    overrides,
+    vacationPeriods: snapshot.vacationPeriods ?? [],
+  };
 }
 
 function parseStoredSnapshot(raw: string | null): AppSnapshot | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
-    if (
-      parsed?.store &&
-      parsed?.setores &&
-      parsed?.cargos &&
-      Array.isArray(parsed?.employees)
-    ) {
-      return parsed as AppSnapshot;
-    }
+    const n = normalizeWorkspaceSnapshot(parsed);
+    if (!n) return null;
+    return toAppSnapshot(n);
   } catch {
     // ignore
   }
@@ -266,48 +326,103 @@ function loadInitialSnapshot(): AppSnapshot {
 export default function App() {
   const initial = useMemo(() => loadInitialSnapshot(), []);
 
-  const [store, setStore] = useState<StoreConfig>(initial.store);
+  const [stores, setStores] = useState<StoreConfig[]>(
+    initial.stores?.length ? initial.stores : [initial.store]
+  );
+  const [activeStoreId, setActiveStoreId] = useState(
+    initial.activeStoreId ?? initial.store.id
+  );
+  const store = useMemo(
+    () => stores.find((x) => x.id === activeStoreId) ?? stores[0] ?? INITIAL_STORE,
+    [stores, activeStoreId]
+  );
+  const setStore = (newStore: StoreConfig) => {
+    setStores((prev) => {
+      const exists = prev.some((s) => s.id === newStore.id);
+      return exists
+        ? prev.map((s) => (s.id === newStore.id ? newStore : s))
+        : [...prev, newStore];
+    });
+    setActiveStoreId(newStore.id);
+  };
   const [setores, setSetores] = useState<Setor[]>(initial.setores);
   const [cargos, setCargos] = useState<Cargo[]>(initial.cargos);
   const [employees, setEmployees] = useState<Employee[]>(initial.employees);
   const [overrides, setOverrides] = useState<DayOverridesMap>(
     initial.overrides
   );
+  const [vacationPeriods, setVacationPeriods] = useState<VacationPeriod[]>(
+    initial.vacationPeriods ?? []
+  );
+  const [workspaceSlug, setWorkspaceSlugState] = useState(() =>
+    resolveWorkspaceSlug()
+  );
+  const [companies, setCompanies] = useState<CompanyMeta[]>([]);
+  const [companyName, setCompanyName] = useState(initial.store.name);
+
+  const storeEmployees = useMemo(
+    () => employeesForStore(employees, store.id),
+    [employees, store.id]
+  );
+
+  const applyVacationsToOverrides = (
+    periods: VacationPeriod[],
+    baseOverrides: DayOverridesMap,
+    y: number,
+    m: number,
+    storeId: string,
+    emps: Employee[]
+  ) => {
+    const ids = new Set(
+      emps.filter((e) => e.storeId === storeId).map((e) => e.id)
+    );
+    return reconcileVacationOverrides(baseOverrides, periods, y, m, ids);
+  };
 
   // Undo / Redo stacks
   const [history, setHistory] = useState<AppSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<AppSnapshot[]>([]);
 
+  const snapshotNow = (): AppSnapshot => ({
+    store,
+    stores,
+    activeStoreId,
+    setores,
+    cargos,
+    employees,
+    overrides,
+    vacationPeriods,
+  });
+
+  const restoreSnapshot = (snap: AppSnapshot) => {
+    setStores(snap.stores?.length ? snap.stores : [snap.store]);
+    setActiveStoreId(snap.activeStoreId ?? snap.store.id);
+    setSetores(snap.setores);
+    setCargos(snap.cargos);
+    setEmployees(snap.employees);
+    setOverrides(snap.overrides);
+    setVacationPeriods(snap.vacationPeriods ?? []);
+  };
+
   const pushHistory = () => {
-    setHistory((prev) => [
-      ...prev.slice(-19),
-      { store, setores, cargos, employees, overrides },
-    ]);
+    setHistory((prev) => [...prev.slice(-19), snapshotNow()]);
     setRedoStack([]);
   };
 
   const handleUndo = () => {
     if (history.length === 0) return;
     const prev = history[history.length - 1];
-    setRedoStack((r) => [...r, { store, setores, cargos, employees, overrides }]);
+    setRedoStack((r) => [...r, snapshotNow()]);
     setHistory((h) => h.slice(0, -1));
-    setStore(prev.store);
-    setSetores(prev.setores);
-    setCargos(prev.cargos);
-    setEmployees(prev.employees);
-    setOverrides(prev.overrides);
+    restoreSnapshot(prev);
   };
 
   const handleRedo = () => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
-    setHistory((h) => [...h, { store, setores, cargos, employees, overrides }]);
+    setHistory((h) => [...h, snapshotNow()]);
     setRedoStack((r) => r.slice(0, -1));
-    setStore(next.store);
-    setSetores(next.setores);
-    setCargos(next.cargos);
-    setEmployees(next.employees);
-    setOverrides(next.overrides);
+    restoreSnapshot(next);
   };
 
   useEffect(() => {
@@ -316,13 +431,25 @@ export default function App() {
       JSON.stringify({
         seedVersion: DATA_SEED_VERSION,
         store,
+        stores,
+        activeStoreId,
         setores,
         cargos,
         employees,
         overrides,
+        vacationPeriods,
       })
     );
-  }, [store, setores, cargos, employees, overrides]);
+  }, [
+    store,
+    stores,
+    activeStoreId,
+    setores,
+    cargos,
+    employees,
+    overrides,
+    vacationPeriods,
+  ]);
 
   // Calendar & Simulation State
   const [year, setYear] = useState(2026);
@@ -336,38 +463,56 @@ export default function App() {
   // Hidrata do Supabase (fonte da verdade entre navegadores/deploys)
   useEffect(() => {
     if (!isSupabaseConfigured) return;
+    hydrateDone.current = false;
+    setDbReady(false);
     let cancelled = false;
 
     (async () => {
-      const remote = await loadWorkspaceFromDb();
+      const slug = resolveWorkspaceSlug();
+      setWorkspaceSlugState(slug);
+      const remote = await loadWorkspaceFromDb(slug);
       if (cancelled) return;
+      const list = await listWorkspaceCompanies();
+      if (!cancelled) setCompanies(list);
 
       if (remote && !isLegacyDemoSnapshot(remote.snapshot)) {
-        const migrated = migrateEssentialDailyCargos({
-          ...remote.snapshot,
-          seedVersion: DATA_SEED_VERSION,
-        });
-        setStore(migrated.store);
-        setSetores(migrated.setores);
-        setCargos(migrated.cargos);
-        setEmployees(migrated.employees);
-        setOverrides(migrated.overrides);
+        const migrated = migrateEssentialDailyCargos(
+          toAppSnapshot({
+            ...remote.snapshot,
+            seedVersion: DATA_SEED_VERSION,
+          })
+        );
+        restoreSnapshot(migrated);
+        setCompanyName(remote.meta.name);
         setMode(remote.meta.scheduleMode);
         setYear(remote.meta.year);
         setMonthIndex(remote.meta.monthIndex);
+        const reconciled = applyVacationsToOverrides(
+          migrated.vacationPeriods,
+          migrated.overrides,
+          remote.meta.year,
+          remote.meta.monthIndex,
+          migrated.activeStoreId,
+          migrated.employees
+        );
+        setOverrides(reconciled);
         setDbConnected(true);
-      } else {
-        // Banco vazio: publica a escala atual (seed/local) uma vez
+      } else if (slug === DEFAULT_WORKSPACE_SLUG) {
+        const seed = buildSeedSnapshot();
         const ok = await saveWorkspaceToDb(
           {
             seedVersion: DATA_SEED_VERSION,
-            store: initial.store,
-            setores: initial.setores,
-            cargos: initial.cargos,
-            employees: initial.employees,
-            overrides: initial.overrides,
+            store: seed.store,
+            stores: seed.stores,
+            activeStoreId: seed.activeStoreId,
+            setores: seed.setores,
+            cargos: seed.cargos,
+            employees: seed.employees,
+            overrides: seed.overrides,
+            vacationPeriods: seed.vacationPeriods,
           },
-          { scheduleMode: '5x2', year: 2026, monthIndex: 11 }
+          { scheduleMode: '5x2', year: 2026, monthIndex: 11 },
+          slug
         );
         setDbConnected(ok);
       }
@@ -380,7 +525,7 @@ export default function App() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [workspaceSlug]);
 
   // Persiste no Supabase (debounce) depois da hidratação
   useEffect(() => {
@@ -391,12 +536,16 @@ export default function App() {
         {
           seedVersion: DATA_SEED_VERSION,
           store,
+          stores,
+          activeStoreId,
           setores,
           cargos,
           employees,
           overrides,
+          vacationPeriods,
         },
-        { scheduleMode: mode, year, monthIndex }
+        { scheduleMode: mode, year, monthIndex },
+        workspaceSlug
       ).then((ok) => {
         if (ok) setDbConnected(true);
       });
@@ -405,15 +554,33 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [
     store,
+    stores,
+    activeStoreId,
     setores,
     cargos,
     employees,
     overrides,
+    vacationPeriods,
     mode,
     year,
     monthIndex,
     dbReady,
+    workspaceSlug,
   ]);
+  useEffect(() => {
+    setOverrides((prev) =>
+      applyVacationsToOverrides(
+        vacationPeriods,
+        prev,
+        year,
+        monthIndex,
+        activeStoreId,
+        employees
+      )
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [year, monthIndex, activeStoreId]);
+
   const [activeScenario, setActiveScenario] =
     useState<ScenarioType>('menos_horario');
   const [selectedSetorId, setSelectedSetorId] = useState<string>('all');
@@ -460,7 +627,7 @@ export default function App() {
         store,
         setores,
         cargos,
-        employees,
+        employees: storeEmployees,
         mode,
         scenario: activeScenario,
         overrides,
@@ -473,7 +640,7 @@ export default function App() {
     store,
     setores,
     cargos,
-    employees,
+    storeEmployees,
     mode,
     activeScenario,
     overrides,
@@ -488,8 +655,7 @@ export default function App() {
     }
   }, [selectedDay, scheduleStartDay, daysInMonth]);
 
-  // Ao trocar 5x2 ↔ 5x2_9h: recalcula turnos (8h24 ↔ 9h),
-  // força folgas rotativas e normaliza 2ª folga Seg–Sex (iguais nos dois modos)
+  // Ao trocar 5x2 ↔ 5x2_9h: adapta jornada (8h24 ↔ 9h) preservando entrada/almoço
   useEffect(() => {
     if (!isFiveByTwoMode(mode)) return;
     const targetMin = dailyWorkMinutesForMode(mode);
@@ -497,7 +663,19 @@ export default function App() {
     setEmployees((prev) => {
       let changed = false;
       const next = prev.map((e) => {
+        const isFarma = isFarmaceuticoEmployee(e, cargos);
+
+        // PJ flexível: só normaliza folga; farmacêutico permanece sem 2ª folga
         if (e.contractType === 'PJ' && e.pjNoFixedSchedule) {
+          if (isFarma) {
+            if (e.restDays5x2[0] === 0 && e.restDays5x2[1] === 0) return e;
+            changed = true;
+            return {
+              ...e,
+              restDays5x2: [0, 0] as [number, number],
+              restMode: 'fixa' as const,
+            };
+          }
           const normalized = normalizeRestDays5x2(e.restDays5x2, mode);
           const restOk =
             normalized[1] === e.restDays5x2[1] && e.restMode === 'rotativa';
@@ -510,13 +688,20 @@ export default function App() {
           };
         }
 
-        const normalized = normalizeRestDays5x2(e.restDays5x2, mode);
-        const currentWorked = e.optimizedShift5x2
-          ? getWorkedMinutes(e.optimizedShift5x2)
-          : -1;
+        const normalized = isFarma
+          ? ([0, 0] as [number, number])
+          : normalizeRestDays5x2(e.restDays5x2, mode);
+        const baseShift = e.optimizedShift5x2 ?? {
+          start: e.current6x1.start,
+          lunchStart: e.current6x1.lunchStart,
+          lunchEnd: e.current6x1.lunchEnd,
+          end: e.current6x1.end,
+        };
+        const currentWorked = getWorkedMinutes(baseShift);
         const needsRebuild = Math.abs(currentWorked - targetMin) > 5;
-        const restChanged =
-          normalized[1] !== e.restDays5x2[1] || e.restMode !== 'rotativa';
+        const restChanged = isFarma
+          ? e.restDays5x2[1] !== 0 || e.restMode !== 'fixa'
+          : normalized[1] !== e.restDays5x2[1] || e.restMode !== 'rotativa';
 
         if (!needsRebuild && !restChanged) {
           return e;
@@ -526,22 +711,23 @@ export default function App() {
         const turno =
           e.turno ?? inferTurnoFromShift(e.current6x1.start, store);
         const band = bandFromTurno(turno);
+        // Preserva entrada + almoço; só ajusta a saída para a meta do modo
         const weekday = needsRebuild
-          ? buildBandShift(band, store, false, targetMin)
-          : e.optimizedShift5x2;
+          ? adaptShiftToDailyWorkMin(baseShift, store, targetMin, band)
+          : e.optimizedShift5x2 ?? baseShift;
 
         return {
           ...e,
           turno,
           restDays5x2: normalized,
-          restMode: 'rotativa' as const,
+          restMode: isFarma ? ('fixa' as const) : ('rotativa' as const),
           optimizedShift5x2: weekday,
         };
       });
       return changed ? next : prev;
     });
 
-    // Remove overrides de dia útil com jornada "errada" (ex.: 8h24 grudada no modo 9h)
+    // Adapta overrides de dia útil à jornada do modo (não apaga entrada/almoço)
     setOverrides((prev) => {
       let changed = false;
       const next: DayOverridesMap = { ...prev };
@@ -560,18 +746,30 @@ export default function App() {
           const worked = getWorkedMinutes(ov.customShift);
           if (Math.abs(worked - targetMin) <= 5) continue;
           changed = true;
-          const { customShift: _drop, ...rest } = ov;
-          if (Object.keys(rest).length === 0) {
+          // autoGenerated PJ: deixa recalcular do zero
+          if (ov.autoGenerated) {
             delete dayMap[day];
-          } else {
-            dayMap[day] = rest;
+            continue;
           }
+          const band = bandFromTurno(
+            inferTurnoFromShift(ov.customShift.start, store)
+          );
+          dayMap[day] = {
+            ...ov,
+            customShift: adaptShiftToDailyWorkMin(
+              ov.customShift,
+              store,
+              targetMin,
+              band
+            ),
+          };
         }
-        next[empId] = dayMap;
+        if (Object.keys(dayMap).length === 0) delete next[empId];
+        else next[empId] = dayMap;
       }
       return changed ? next : prev;
     });
-  }, [mode, store.openTime, store.closeTime, store.holidays, year, monthIndex]);
+  }, [mode, store.openTime, store.closeTime, store.holidays, year, monthIndex, cargos]);
 
   // Persiste alocação automática de PJ flexível (9h + 1h almoço maleável)
   useEffect(() => {
@@ -658,10 +856,10 @@ export default function App() {
         store,
         setores,
         cargos,
-        employees,
+        employees: storeEmployees,
         overrides,
       }),
-    [year, monthIndex, store, setores, cargos, employees, overrides]
+    [year, monthIndex, store, setores, cargos, storeEmployees, overrides]
   );
 
   // Handlers
@@ -684,29 +882,49 @@ export default function App() {
   };
 
   const handleToggleDayOff = (empId: string, day: number) => {
+    const existing = overrides[empId]?.[day];
+    if (isVacationLockedOverride(existing)) return;
     pushHistory();
     const targetDay = dayAnalyses.find((da) => da.day === day);
     const currentDaySched = targetDay?.schedules.find(
       (s) => s.employee.id === empId
     );
     const currentlyOff = currentDaySched?.isOff ?? false;
-    setOverrides((prev) => ({
-      ...prev,
-      [empId]: {
-        ...(prev[empId] || {}),
-        [day]: {
-          ...(prev[empId]?.[day] || {}),
-          isOff: !currentlyOff,
+    const nextOff = !currentlyOff;
+    setOverrides((prev) => {
+      const prevDay = prev[empId]?.[day] ?? {};
+      if (!nextOff) {
+        const { reason: _r, ...rest } = prevDay;
+        return {
+          ...prev,
+          [empId]: {
+            ...(prev[empId] || {}),
+            [day]: { ...rest, isOff: false },
+          },
+        };
+      }
+      return {
+        ...prev,
+        [empId]: {
+          ...(prev[empId] || {}),
+          [day]: {
+            ...prevDay,
+            isOff: true,
+            reason: 'folga',
+          },
         },
-      },
-    }));
+      };
+    });
   };
 
   const handleSaveEmployee = (emp: Employee) => {
     pushHistory();
+    const withStore: Employee = { ...emp, storeId: emp.storeId || store.id };
     setEmployees((prev) => {
-      const exists = prev.some((e) => e.id === emp.id);
-      return exists ? prev.map((e) => (e.id === emp.id ? emp : e)) : [...prev, emp];
+      const exists = prev.some((e) => e.id === withStore.id);
+      return exists
+        ? prev.map((e) => (e.id === withStore.id ? withStore : e))
+        : [...prev, withStore];
     });
     setEmployeeModalOpen(false);
     setEditingEmployee(null);
@@ -776,13 +994,59 @@ export default function App() {
     }));
   };
 
+  const handleChangeVacations = (periods: VacationPeriod[]) => {
+    pushHistory();
+    setVacationPeriods(periods);
+    setOverrides((prev) =>
+      reconcileVacationOverrides(
+        prev,
+        periods,
+        year,
+        monthIndex,
+        new Set(storeEmployees.map((e) => e.id))
+      )
+    );
+  };
+
+  const handleSelectCompany = (slug: string) => {
+    setWorkspaceSlug(slug);
+    setWorkspaceSlugState(slug);
+    window.location.reload();
+  };
+
+  const handleSelectStore = (storeId: string) => {
+    if (storeId === activeStoreId) return;
+    pushHistory();
+    setActiveStoreId(storeId);
+    setSelectedEmployeeId('all');
+    setOverrides((prev) =>
+      applyVacationsToOverrides(
+        vacationPeriods,
+        prev,
+        year,
+        monthIndex,
+        storeId,
+        employees
+      )
+    );
+  };
+
+  const handleAddStore = () => {
+    pushHistory();
+    const newStore: StoreConfig = {
+      ...store,
+      id: `store-${Date.now()}`,
+      name: `${store.name} (nova)`,
+    };
+    setStores((prev) => [...prev, newStore]);
+    setActiveStoreId(newStore.id);
+    setSelectedEmployeeId('all');
+  };
+
   const handleResetDemo = () => {
     pushHistory();
-    setStore(INITIAL_STORE);
-    setSetores(INITIAL_SETORES);
-    setCargos(INITIAL_CARGOS);
-    setEmployees(INITIAL_EMPLOYEES);
-    setOverrides(INITIAL_OVERRIDES);
+    const seed = buildSeedSnapshot();
+    restoreSnapshot(seed);
     setSelectedSetorId('all');
     setOptimizationBanner(null);
   };
@@ -790,7 +1054,7 @@ export default function App() {
   const [optimizing, setOptimizing] = useState(false);
 
   const handleOptimizeSchedule = async () => {
-    if (employees.length === 0 || optimizing) return;
+    if (storeEmployees.length === 0 || optimizing) return;
     pushHistory();
     // Mantém 5x2 ou 5x2_9h; se estiver em 6x1, usa o clássico 8h24
     const optimizeMode: ScheduleMode = isFiveByTwoMode(mode) ? mode : '5x2';
@@ -834,7 +1098,7 @@ export default function App() {
         store,
         cargos,
         setores,
-        employees,
+        employees: storeEmployees,
         mode: optimizeMode,
       });
 
@@ -860,9 +1124,9 @@ export default function App() {
 
       const plan = data as AiSchedulePlan;
       // Só turnos/folgas — trava cargo/setor/nome por ID (nunca por índice)
-      const baseById = new Map(employees.map((e) => [e.id, e]));
-      const withAiHours = applyAiSchedulePlan(
-        employees,
+      const baseById = new Map(storeEmployees.map((e) => [e.id, e]));
+      const optimizedStore = applyAiSchedulePlan(
+        storeEmployees,
         plan,
         store,
         optimizeMode
@@ -870,6 +1134,10 @@ export default function App() {
         const base = baseById.get(emp.id) ?? emp;
         return lockIdentity(emp, base);
       });
+      const optimizedById = new Map(optimizedStore.map((e) => [e.id, e]));
+      const withAiHours = employees.map(
+        (e) => optimizedById.get(e.id) ?? e
+      );
       // Cintos de segurança: se algo tentar mudar cargo/setor/turno/PJ/almoço, restaura
       for (const emp of withAiHours) {
         const base = baseById.get(emp.id);
@@ -909,11 +1177,15 @@ export default function App() {
           store,
           setores,
           cargos,
-          employees,
+          employees: storeEmployees,
           mode: optimizeMode,
           scenario: activeScenario,
           overrides,
         }).alertCount;
+        const afterEmps = employees.map(
+          (e) => withAiHours.find((x) => x.id === e.id) ?? e
+        );
+        const afterStore = employeesForStore(afterEmps, store.id);
         alertsAfter += analyzeDay({
           year,
           monthIndex,
@@ -921,7 +1193,7 @@ export default function App() {
           store,
           setores,
           cargos,
-          employees: withAiHours,
+          employees: afterStore,
           mode: optimizeMode,
           scenario: activeScenario,
           overrides,
@@ -946,13 +1218,15 @@ export default function App() {
         store,
         setores,
         cargos,
-        employees,
+        employees: storeEmployees,
         mode: optimizeMode,
         scenario: activeScenario,
         overrides,
       });
+      const optById = new Map(result.employees.map((e) => [e.id, e]));
       const locked = employees.map((base) => {
-        const opt = result.employees.find((e) => e.id === base.id);
+        if (base.storeId !== store.id) return base;
+        const opt = optById.get(base.id);
         if (!opt) return base;
         if (base.contractType === 'PJ' && base.pjNoFixedSchedule) return base;
         return lockIdentity(
@@ -981,9 +1255,17 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#F3F5FA]">
       <TopHeader
         store={store}
+        stores={stores}
+        activeStoreId={activeStoreId}
+        onSelectStore={handleSelectStore}
+        onAddStore={handleAddStore}
+        companyName={companyName}
+        workspaceSlug={workspaceSlug}
+        companies={companies}
+        onSelectCompany={handleSelectCompany}
         setores={setores}
         cargos={cargos}
-        employees={employees}
+        employees={storeEmployees}
         selectedSetorId={selectedSetorId}
         onSelectSetor={setSelectedSetorId}
         selectedEmployeeId={selectedEmployeeId}
@@ -1040,7 +1322,7 @@ export default function App() {
           activeScenario={activeScenario}
           onSelectScenario={setActiveScenario}
           summaries={scenarioSummaries}
-          employees={employees}
+          employees={storeEmployees}
           setores={setores}
           onOpenDetails={() => setDetailsModalOpen(true)}
           onOpenOvertimeModal={() => setOvertimeModalOpen(true)}
@@ -1056,7 +1338,7 @@ export default function App() {
             store={store}
             cargos={cargos}
             setores={setores}
-            employees={employees}
+            employees={storeEmployees}
             selectedSetorId={selectedSetorId}
             selectedEmployeeId={selectedEmployeeId}
             onSelectEmployee={setSelectedEmployeeId}
@@ -1111,9 +1393,20 @@ export default function App() {
           </div>
         )}
 
+        {activeView === 'vacations' && (
+          <VacationAnnualView
+            year={year}
+            store={store}
+            employees={storeEmployees}
+            cargos={cargos}
+            vacationPeriods={vacationPeriods}
+            onChangeVacations={handleChangeVacations}
+          />
+        )}
+
         {activeView === 'team' && (
           <TeamDirectoryView
-            employees={employees}
+            employees={storeEmployees}
             setores={setores}
             cargos={cargos}
             store={store}
@@ -1140,7 +1433,7 @@ export default function App() {
             store={store}
             setores={setores}
             cargos={cargos}
-            employees={employees}
+            employees={storeEmployees}
             dayAnalyses={dayAnalyses}
             mode={mode}
             activeScenario={activeScenario}
@@ -1158,6 +1451,8 @@ export default function App() {
           cargos={cargos}
           store={store}
           scheduleMode={mode}
+          vacationPeriods={vacationPeriods}
+          onChangeVacations={handleChangeVacations}
           onSave={handleSaveEmployee}
           onDelete={editingEmployee ? handleDeleteEmployee : undefined}
           onClose={() => {
@@ -1205,7 +1500,7 @@ export default function App() {
         <ScenarioDetailsModal
           summaries={scenarioSummaries}
           activeScenario={activeScenario}
-          employees={employees}
+          employees={storeEmployees}
           onSelectScenario={setActiveScenario}
           onClose={() => setDetailsModalOpen(false)}
         />
@@ -1223,7 +1518,7 @@ export default function App() {
       {overtimeModalOpen && (
         <OvertimeModal
           store={store}
-          employees={employees}
+          employees={storeEmployees}
           cargos={cargos}
           dayAnalyses={dayAnalyses}
           onUpdateStore={(newStore) => {
@@ -1238,7 +1533,7 @@ export default function App() {
       {quickPjCoverReq && (
         <QuickPjCoverModal
           request={quickPjCoverReq}
-          employees={employees}
+          employees={storeEmployees}
           cargos={cargos}
           setores={setores}
           onAssignExistingPj={(empId, day, shift, coversCargoId) => {
@@ -1265,6 +1560,7 @@ export default function App() {
             pushHistory();
             const withMulti: Employee = {
               ...newEmp,
+              storeId: newEmp.storeId || store.id,
               pjCanCoverCargoIds:
                 newEmp.pjCanCoverCargoIds ??
                 defaultPjCanCoverCargoIds(newEmp, cargos),

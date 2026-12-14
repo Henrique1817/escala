@@ -7,13 +7,20 @@ import {
   ScheduleMode,
   Setor,
   StoreConfig,
+  VacationPeriod,
   WorkTurno,
   isFiveByTwoMode,
   isNineHourFiveByTwo,
 } from '../types/schedule';
 import {
+  makeVacationPeriod,
+  validateVacationPeriod,
+} from '../domain/vacations';
+import {
+  adaptShiftToDailyWorkMin,
   bandFromTurno,
   buildBandShift,
+  dailyWorkMinutesForMode,
   inferTurnoFromShift,
 } from '../engine/aiSchedule';
 import {
@@ -21,11 +28,13 @@ import {
   convert6x1To5x2Shift,
   defaultPjCanCoverCargoIds,
   getEssentialCargoIds,
+  isFarmaceuticoEmployee,
 } from '../engine/scheduleEngine';
 import {
   WEEKDAY_NAMES,
   formatCurrencyBRL,
   formatMinutesToDuration,
+  formatShiftParts,
 } from '../utils/time';
 
 interface EmployeeModalProps {
@@ -36,6 +45,8 @@ interface EmployeeModalProps {
   store: StoreConfig;
   /** Modo atual da escala — no 5x2_9h a 2ª folga não pode ser sábado */
   scheduleMode?: ScheduleMode;
+  vacationPeriods?: VacationPeriod[];
+  onChangeVacations?: (periods: VacationPeriod[]) => void;
   onSave: (emp: Employee) => void;
   onDelete?: (empId: string) => void;
   onClose: () => void;
@@ -48,6 +59,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   cargos,
   store,
   scheduleMode = '5x2',
+  vacationPeriods = [],
+  onChangeVacations,
   onSave,
   onDelete,
   onClose,
@@ -170,9 +183,28 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     if (found) setSetorId(found.setorId);
   };
 
+  const isFarmaDraft = isFarmaceuticoEmployee(
+    { cargoId },
+    cargos
+  );
+  const dailyMin = dailyWorkMinutesForMode(scheduleMode);
+  const band = bandFromTurno(turno);
+  const hoursDraft = {
+    start: start6x1,
+    lunchStart: lunchStart6x1,
+    lunchEnd: lunchEnd6x1,
+    end: end6x1,
+  };
+  // 5x2 respeita E/A/S cadastrados, só ajusta minutos úteis do modo
+  const optimizedFromForm =
+    contractType === 'PJ' && pjNoFixedSchedule
+      ? undefined
+      : adaptShiftToDailyWorkMin(hoursDraft, store, dailyMin, band);
+
   const draftEmployee: Employee = {
     id: employee?.id ?? `emp-${Date.now()}`,
     name: name.trim() || 'Novo Funcionário',
+    storeId: employee?.storeId ?? store.id,
     setorId,
     cargoId,
     contractType,
@@ -190,7 +222,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         (Math.max(0, Number(weeklyHoursPart) || 0) * 60 +
           Math.min(59, Math.max(0, Number(weeklyMinutesPart) || 0))) /
         60,
-      restDayOfWeek: Number(restDay6x1),
+      restDayOfWeek: isFarmaDraft ? 0 : Number(restDay6x1),
       saturday: hasSaturdayHours
         ? {
             start: satStart6x1,
@@ -200,10 +232,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
           }
         : undefined,
     },
-    restDays5x2: [0, Number(rest5x2Rotating) || 2],
-    // Nos modos 5x2 a 2ª folga é sempre rotativa (iguais em 8h24 e 9h)
-    restMode: isFiveByTwoMode(scheduleMode) ? 'rotativa' : restMode,
-    optimizedShift5x2: undefined,
+    restDays5x2: isFarmaDraft
+      ? ([0, 0] as [number, number])
+      : [0, Number(rest5x2Rotating) || 2],
+    // Farmacêutico: sem 2ª folga. Demais no 5x2: rotativa.
+    restMode: isFarmaDraft
+      ? 'fixa'
+      : isFiveByTwoMode(scheduleMode)
+        ? 'rotativa'
+        : restMode,
+    optimizedShift5x2: optimizedFromForm,
     shiftCode:
       shiftCode ||
       (turno === 'manha' ? '1' : turno === 'intermediario' ? '3' : '2'),
@@ -217,13 +255,45 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         : undefined,
   };
 
-  const preview5x2 = convert6x1To5x2Shift(draftEmployee, store);
+  const preview5x2 =
+    optimizedFromForm ?? convert6x1To5x2Shift(draftEmployee, store);
+  const previewParts = formatShiftParts(preview5x2);
   const totalCost = calculateEmployeeMonthlyCost(draftEmployee);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     onSave(draftEmployee);
+  };
+
+  const [vacStart, setVacStart] = useState('');
+  const [vacEnd, setVacEnd] = useState('');
+  const [vacError, setVacError] = useState<string | null>(null);
+  const empVacations = vacationPeriods.filter(
+    (p) =>
+      p.employeeId === (employee?.id ?? '') &&
+      p.status !== 'cancelado' &&
+      p.storeId === store.id
+  );
+
+  const handleAddVacation = () => {
+    if (!employee || !onChangeVacations || !vacStart || !vacEnd) return;
+    const draft = makeVacationPeriod({
+      employeeId: employee.id,
+      storeId: store.id,
+      startDate: vacStart,
+      endDate: vacEnd,
+      status: 'confirmado',
+    });
+    const err = validateVacationPeriod(draft, vacationPeriods);
+    if (err) {
+      setVacError(err);
+      return;
+    }
+    setVacError(null);
+    onChangeVacations([...vacationPeriods, draft]);
+    setVacStart('');
+    setVacEnd('');
   };
 
   return (
@@ -325,10 +395,12 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   setShiftCode(
                     next === 'manha' ? '1' : next === 'intermediario' ? '3' : '2'
                   );
+                  const dailyMin = dailyWorkMinutesForMode(scheduleMode);
                   const shift = buildBandShift(
                     bandFromTurno(next),
                     store,
-                    false
+                    false,
+                    dailyMin
                   );
                   setStart6x1(shift.start);
                   setLunchStart6x1(shift.lunchStart);
@@ -346,7 +418,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 <option value="tarde">Tarde (almoço 1h)</option>
               </select>
               <p className="text-[10px] text-slate-500 mt-1">
-                8h24 úteis · loja {store.openTime}–{store.closeTime}
+                {isNineHourFiveByTwo(scheduleMode) ? '9h' : '8h24'} úteis ·
+                loja {store.openTime}–{store.closeTime}
                 {turno === 'intermediario'
                   ? ' · cobre lacunas do Atendente 1'
                   : ''}
@@ -847,9 +920,78 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   Prévia da conversão automática 6x1 <ArrowRight className="w-3.5 h-3.5 inline mx-1" /> 5x2 ({store.targetWeeklyHours5x2}h/sem):
                 </span>
                 <span className="font-mono font-bold text-blue-800 bg-white px-2.5 py-1 rounded-md border border-blue-200">
-                  {preview5x2.start}–{preview5x2.lunchStart} / {preview5x2.lunchEnd}–{preview5x2.end}
+                  {previewParts?.full ??
+                    `${preview5x2.start}–${preview5x2.end}`}
                 </span>
               </div>
+            </div>
+          )}
+
+          {employee && onChangeVacations && (
+            <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2">
+              <div className="text-xs font-semibold text-amber-950">
+                Férias (períodos)
+              </div>
+              <ul className="space-y-1">
+                {empVacations.length === 0 && (
+                  <li className="text-[11px] text-slate-500">Nenhum período.</li>
+                )}
+                {empVacations.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 text-[11px] text-slate-700"
+                  >
+                    <span>
+                      {p.startDate} → {p.endDate} ({p.days}d)
+                    </span>
+                    <button
+                      type="button"
+                      className="text-rose-600 font-medium"
+                      onClick={() =>
+                        onChangeVacations(
+                          vacationPeriods.map((x) =>
+                            x.id === p.id
+                              ? { ...x, status: 'cancelado' as const }
+                              : x
+                          )
+                        )
+                      }
+                    >
+                      Cancelar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2 items-end">
+                <label className="text-[11px] text-slate-600">
+                  Início
+                  <input
+                    type="date"
+                    value={vacStart}
+                    onChange={(e) => setVacStart(e.target.value)}
+                    className="mt-0.5 block border border-slate-300 rounded-lg px-2 py-1 text-xs"
+                  />
+                </label>
+                <label className="text-[11px] text-slate-600">
+                  Fim
+                  <input
+                    type="date"
+                    value={vacEnd}
+                    onChange={(e) => setVacEnd(e.target.value)}
+                    className="mt-0.5 block border border-slate-300 rounded-lg px-2 py-1 text-xs"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddVacation}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-amber-600 text-white"
+                >
+                  + Férias
+                </button>
+              </div>
+              {vacError && (
+                <p className="text-[11px] text-rose-700">{vacError}</p>
+              )}
             </div>
           )}
 

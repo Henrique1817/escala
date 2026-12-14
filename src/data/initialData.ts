@@ -5,12 +5,16 @@ import {
   Setor,
   StoreConfig,
 } from '../types/schedule';
+import { buildFourMedSeed } from './fourMedData';
 
 /**
  * Suba este número para republicar a equipe no link
  * (substitui cache local do demo antigo).
  */
-export const DATA_SEED_VERSION = 9;
+export const DATA_SEED_VERSION = 10;
+
+/** Slug da 2ª empresa (workspace isolado; nunca misturar com default). */
+export const SECOND_COMPANY_SLUG = 'fourmed';
 
 export const INITIAL_STORE: StoreConfig = {
   id: 'store-1',
@@ -135,6 +139,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-1',
     name: 'Naiara',
+    storeId: 'store-1',
     setorId: 'setor-atendimento',
     cargoId: 'cargo-perfumista',
     contractType: 'CLT',
@@ -150,6 +155,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-2',
     name: 'Letícia',
+    storeId: 'store-1',
     setorId: 'setor-atendimento',
     cargoId: 'cargo-balconista',
     contractType: 'CLT',
@@ -165,6 +171,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-3',
     name: 'Rodrigo Souza',
+    storeId: 'store-1',
     setorId: 'setor-atendimento',
     cargoId: 'cargo-atendente',
     contractType: 'CLT',
@@ -180,6 +187,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-4',
     name: 'Vania Cecília',
+    storeId: 'store-1',
     setorId: 'setor-frente',
     cargoId: 'cargo-caixa',
     contractType: 'CLT',
@@ -195,6 +203,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-5',
     name: 'Kauã Higor',
+    storeId: 'store-1',
     setorId: 'setor-atendimento',
     cargoId: 'cargo-atendente',
     contractType: 'CLT',
@@ -210,6 +219,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-6',
     name: 'Fernanda',
+    storeId: 'store-1',
     setorId: 'setor-farmacia',
     cargoId: 'cargo-farma',
     contractType: 'PJ',
@@ -237,6 +247,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-7',
     name: 'Fabio Homsi',
+    storeId: 'store-1',
     setorId: 'setor-farmacia',
     cargoId: 'cargo-farma',
     contractType: 'PJ',
@@ -264,6 +275,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-8',
     name: 'À contratar',
+    storeId: 'store-1',
     setorId: 'setor-atendimento',
     cargoId: 'cargo-balconista',
     contractType: 'CLT',
@@ -313,3 +325,8 @@ export const INITIAL_OVERRIDES: DayOverridesMap = (() => {
   }
   return map;
 })();
+
+/** Seed da 2ª empresa = FourMed (turnos A/B/Estudantil + setores). */
+export function buildSecondCompanySeed(_slug: string = SECOND_COMPANY_SLUG) {
+  return buildFourMedSeed();
+}

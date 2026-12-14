@@ -228,6 +228,67 @@ export function normalizeShiftTo42hDay(
   return buildBandShift(band, store, forSaturday, dailyWorkMin);
 }
 
+/**
+ * Ajusta a jornada para N minutos úteis preservando entrada e almoço cadastrados.
+ * Só recalcula a saída (e desloca almoço se ficar inválido).
+ */
+export function adaptShiftToDailyWorkMin(
+  prev: ShiftWindow,
+  store: StoreConfig,
+  dailyWorkMin: number,
+  band: AiBand = 'morning'
+): ShiftWindow {
+  const open = parseTimeToMinutes(store.openTime);
+  const close = parseTimeToMinutes(store.closeTime);
+  const lunchDur = LUNCH_MIN_BY_BAND[band];
+
+  let start = parseTimeToMinutes(prev.start || store.openTime);
+  start = Math.max(open, Math.min(start, close - 60));
+
+  let lunchStart = prev.lunchStart
+    ? parseTimeToMinutes(prev.lunchStart)
+    : -1;
+  let lunchEnd = prev.lunchEnd ? parseTimeToMinutes(prev.lunchEnd) : -1;
+  const hasLunch = lunchEnd > lunchStart && lunchStart > 0;
+  const useLunchDur = hasLunch ? lunchEnd - lunchStart : lunchDur;
+
+  let end = start + dailyWorkMin + (hasLunch || lunchDur > 0 ? useLunchDur : 0);
+  if (end > close) {
+    end = close;
+    start = Math.max(open, end - dailyWorkMin - useLunchDur);
+  }
+
+  if (hasLunch) {
+    if (lunchStart <= start + 30 || lunchEnd >= end - 30) {
+      lunchStart = start + Math.floor((end - start - useLunchDur) / 2);
+      lunchEnd = lunchStart + useLunchDur;
+    }
+    return {
+      start: formatMinutesToTime(start),
+      lunchStart: formatMinutesToTime(lunchStart),
+      lunchEnd: formatMinutesToTime(lunchEnd),
+      end: formatMinutesToTime(end),
+    };
+  }
+
+  // Sem almoço no cadastro: usa almoço canônico do turno
+  const canonical = buildBandShift(band, store, false, dailyWorkMin);
+  return {
+    start: formatMinutesToTime(start),
+    lunchStart: canonical.lunchStart,
+    lunchEnd: canonical.lunchEnd,
+    end: formatMinutesToTime(
+      Math.min(
+        close,
+        start +
+          dailyWorkMin +
+          (parseTimeToMinutes(canonical.lunchEnd) -
+            parseTimeToMinutes(canonical.lunchStart))
+      )
+    ),
+  };
+}
+
 function shiftCodeForBand(band: AiBand): string {
   if (band === 'morning') return '1';
   if (band === 'mid') return '3';

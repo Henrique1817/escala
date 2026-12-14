@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "db:seed": "node scripts/seed-supabase.mjs"
+    "db:seed": "node scripts/seed-supabase.mjs",
+    "db:seed:empresa-b": "node scripts/seed-empresa-b.mjs",
+    "db:seed:fourmed": "node scripts/seed-fourmed.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.133",
