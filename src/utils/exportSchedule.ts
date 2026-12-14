@@ -318,7 +318,6 @@ export async function exportScheduleToPdf(params: {
     store,
     employees,
     cargos,
-    setores,
     dayAnalyses,
   } = params;
 
