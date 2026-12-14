@@ -288,39 +288,16 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
         sat?.start &&
         sat?.end &&
         getWorkedMinutes(sat) === SATURDAY_WORK_MINUTES;
-      const curWin = e.optimizedShift5x2 ?? e.current6x1;
-      const lunchDur =
-        curWin?.lunchStart && curWin?.lunchEnd
-          ? Number(curWin.lunchEnd.slice(0, 2)) * 60 +
-            Number(curWin.lunchEnd.slice(3, 5) || 0) -
-            (Number(curWin.lunchStart.slice(0, 2)) * 60 +
-              Number(curWin.lunchStart.slice(3, 5) || 0))
-          : 0;
-      const workOk = curWin ? getWorkedMinutes(curWin) === 504 : false;
-      const lunchOk = lunchDur === 96;
+      // FourMed: horários oficiais do seed (A/B/Estudantil) — à risca
       const seedWin = seedEmp?.current6x1;
-      const isLateSeed = seedWin?.start === '09:00';
-      const lateOk =
-        !isLateSeed ||
-        (curWin?.start === '09:00' && curWin?.end === '19:00');
-      // Reaplica seed se janela de almoço mudou (ex.: gap 5 min A→B)
-      const lunchMatchSeed =
-        !seedWin ||
-        (curWin?.lunchStart === seedWin.lunchStart &&
-          curWin?.lunchEnd === seedWin.lunchEnd &&
-          curWin?.start === seedWin.start &&
-          curWin?.end === seedWin.end);
-      const shouldSyncSeed =
-        Boolean(seedWin) &&
-        (!workOk || !lunchOk || !lateOk || !lunchMatchSeed);
-
-      if (shouldSyncSeed && seedWin) {
+      if (seedWin) {
         next.current6x1 = {
           ...e.current6x1,
           start: seedWin.start,
           lunchStart: seedWin.lunchStart,
           lunchEnd: seedWin.lunchEnd,
           end: seedWin.end,
+          weeklyHours: seedWin.weeklyHours ?? e.current6x1.weeklyHours,
           saturday: satOk
             ? sat
             : resolveSaturdayShift({ ...e, turno }, store),
@@ -332,6 +309,7 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
           end: seedWin.end,
         };
         if (seedEmp?.shiftCode) next.shiftCode = seedEmp.shiftCode;
+        if (seedEmp?.turno) next.turno = seedEmp.turno;
       } else {
         next.current6x1 = {
           ...e.current6x1,
@@ -339,15 +317,6 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
             ? sat
             : resolveSaturdayShift({ ...e, turno }, store),
         };
-        // FourMed: gráfico 5x2 segue o cadastro (almoço editado no modal)
-        if (isFourMedWorkspace && e.current6x1?.start) {
-          next.optimizedShift5x2 = {
-            start: e.current6x1.start,
-            lunchStart: e.current6x1.lunchStart,
-            lunchEnd: e.current6x1.lunchEnd,
-            end: e.current6x1.end,
-          };
-        }
       }
     }
 
@@ -835,7 +804,11 @@ export default function App() {
           end: e.current6x1.end,
         };
         const currentWorked = getWorkedMinutes(baseShift);
-        const needsRebuild = Math.abs(currentWorked - targetMin) > 5;
+        // FourMed: horários oficiais (A/B/Estudantil/Marcos sem almoço) — não adaptar
+        const isFourMedEmp =
+          e.storeId === FOURMED_STORE.id || e.id.startsWith('fourmed-');
+        const needsRebuild =
+          !isFourMedEmp && Math.abs(currentWorked - targetMin) > 5;
         const restChanged = isFarma
           ? e.restDays5x2[1] !== 0 || e.restMode !== 'fixa'
           : normalized[1] !== e.restDays5x2[1] ||
@@ -857,7 +830,7 @@ export default function App() {
         return {
           ...e,
           turno,
-          restDays5x2: normalized,
+          restDays5x2: isFourMedEmp && weekend ? ([0, 6] as [number, number]) : normalized,
           restMode:
             isFarma || weekend ? ('fixa' as const) : ('rotativa' as const),
           optimizedShift5x2: weekday,

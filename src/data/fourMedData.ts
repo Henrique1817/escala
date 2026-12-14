@@ -18,9 +18,10 @@ export const FOURMED_SLUG = 'fourmed';
 export type FourMedShiftCode = 'A' | 'B' | 'Estudantil';
 
 /**
- * Janelas oficiais FourMed: 8h24 úteis + 1h36 de almoço.
- * A = 08:00–18:00 · B = 09:00–19:00 (Henrique Queiroz / Fabiana).
- * Almoço B começa 5 min após o fim do almoço A (sem sobreposição).
+ * Janelas oficiais FourMed:
+ * A 08:00–18:00 · B 09:00–19:00 · Estudantil 08:00–17:30
+ * Almoços com 10 min de folga entre turnos:
+ *   A 11:50–13:26 → (+10) B 13:36–15:12 → (+10) Estudantil 15:22–16:28
  */
 export const FOURMED_SHIFTS: Record<
   FourMedShiftCode,
@@ -34,15 +35,15 @@ export const FOURMED_SHIFTS: Record<
   },
   B: {
     start: '09:00',
-    lunchStart: '13:31', // 13:26 (fim A) + 5 min
-    lunchEnd: '15:07', // + 1h36
+    lunchStart: '13:36', // fim A 13:26 + 10 min
+    lunchEnd: '15:12', // + 1h36
     end: '19:00',
   },
   Estudantil: {
     start: '08:00',
-    lunchStart: '11:50',
-    lunchEnd: '13:26',
-    end: '18:00',
+    lunchStart: '15:22', // fim B 15:12 + 10 min
+    lunchEnd: '16:28', // + 1h06 → 8h24 até 17:30
+    end: '17:30',
   },
 };
 
@@ -217,7 +218,7 @@ const EMPS: EmpDef[] = [
     name: 'Fabiana Fontana',
     setor: 'compras',
     shift: 'B',
-    lunch: 'B',
+    lunch: 'A',
   },
   { id: 'fatima', name: 'Fatima Abrantes', setor: 'geral', pj: true },
   {
@@ -260,14 +261,14 @@ const EMPS: EmpDef[] = [
     name: 'Henrique Queiroz',
     setor: 'logistica',
     shift: 'B',
-    lunch: 'B',
+    lunch: 'A',
   },
   {
     id: 'marcos',
     name: 'Marcos Vinicius',
     setor: 'logistica',
     shift: 'A',
-    lunch: 'A',
+    lunch: 'none',
   },
   {
     id: 'matheus',
