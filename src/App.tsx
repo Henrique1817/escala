@@ -21,7 +21,12 @@ import {
   INITIAL_SETORES,
   INITIAL_STORE,
 } from './data/initialData';
-import { FOURMED_CARGOS, FOURMED_STORE } from './data/fourMedData';
+import {
+  FOURMED_CARGOS,
+  FOURMED_CORINGA_IDS,
+  FOURMED_EMPLOYEES,
+  FOURMED_STORE,
+} from './data/fourMedData';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   getActiveStore,
@@ -174,6 +179,8 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     if (st.id === FOURMED_STORE.id || st.id.startsWith('fourmed-')) {
       return {
         ...st,
+        openTime: FOURMED_STORE.openTime,
+        closeTime: FOURMED_STORE.closeTime,
         saturdayOpenTime: st.saturdayOpenTime ?? FOURMED_STORE.saturdayOpenTime,
         saturdayCloseTime:
           st.saturdayCloseTime ?? FOURMED_STORE.saturdayCloseTime,
@@ -221,8 +228,12 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       })
     : snapshot.cargos;
 
+  const fourMedEmpById = new Map(FOURMED_EMPLOYEES.map((x) => [x.id, x]));
+  const coringaIds = new Set<string>(FOURMED_CORINGA_IDS);
+
   const employees = snapshot.employees.map((e) => {
-    const start = e.current6x1?.start ?? store.openTime;
+    const seedEmp = isFourMedWorkspace ? fourMedEmpById.get(e.id) : undefined;
+    const start = seedEmp?.current6x1?.start ?? e.current6x1?.start ?? store.openTime;
     const startMin =
       Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5) || 0);
     const openMin =
@@ -238,8 +249,8 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
         : startMin < mid - 60
           ? 'manha'
           : 'tarde';
-    // Turno cadastrado prevalece; não sobrescrever com texto de disponibilidade
-    const turno = e.turno ?? inferredTurno;
+    // Turno cadastrado prevalece; seed FourMed manda no horário padrão
+    const turno = seedEmp?.turno ?? e.turno ?? inferredTurno;
 
     // FourMed: CLT folga sáb+dom ([0,6] fixa). PJ flexível / farma: [0,0].
     const fourMedWeekendRest =
@@ -267,21 +278,77 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
             ? 'fixa'
             : 'rotativa',
       turno,
+      isCoringa: coringaIds.has(e.id) || Boolean(e.isCoringa),
     };
 
-    // Garante sábado de 6h no cadastro (sem sobrescrever se já estiver correto)
+    // FourMed CLT: garante 8h24 + 1h36 (e B 09–19); preserva almoço já válido
     if (!(e.contractType === 'PJ' && e.pjNoFixedSchedule)) {
       const sat = e.current6x1?.saturday;
       const satOk =
         sat?.start &&
         sat?.end &&
         getWorkedMinutes(sat) === SATURDAY_WORK_MINUTES;
-      next.current6x1 = {
-        ...e.current6x1,
-        saturday: satOk
-          ? sat
-          : resolveSaturdayShift({ ...e, turno }, store),
-      };
+      const curWin = e.optimizedShift5x2 ?? e.current6x1;
+      const lunchDur =
+        curWin?.lunchStart && curWin?.lunchEnd
+          ? Number(curWin.lunchEnd.slice(0, 2)) * 60 +
+            Number(curWin.lunchEnd.slice(3, 5) || 0) -
+            (Number(curWin.lunchStart.slice(0, 2)) * 60 +
+              Number(curWin.lunchStart.slice(3, 5) || 0))
+          : 0;
+      const workOk = curWin ? getWorkedMinutes(curWin) === 504 : false;
+      const lunchOk = lunchDur === 96;
+      const seedWin = seedEmp?.current6x1;
+      const isLateSeed = seedWin?.start === '09:00';
+      const lateOk =
+        !isLateSeed ||
+        (curWin?.start === '09:00' && curWin?.end === '19:00');
+      // Reaplica seed se janela de almoço mudou (ex.: gap 5 min A→B)
+      const lunchMatchSeed =
+        !seedWin ||
+        (curWin?.lunchStart === seedWin.lunchStart &&
+          curWin?.lunchEnd === seedWin.lunchEnd &&
+          curWin?.start === seedWin.start &&
+          curWin?.end === seedWin.end);
+      const shouldSyncSeed =
+        Boolean(seedWin) &&
+        (!workOk || !lunchOk || !lateOk || !lunchMatchSeed);
+
+      if (shouldSyncSeed && seedWin) {
+        next.current6x1 = {
+          ...e.current6x1,
+          start: seedWin.start,
+          lunchStart: seedWin.lunchStart,
+          lunchEnd: seedWin.lunchEnd,
+          end: seedWin.end,
+          saturday: satOk
+            ? sat
+            : resolveSaturdayShift({ ...e, turno }, store),
+        };
+        next.optimizedShift5x2 = {
+          start: seedWin.start,
+          lunchStart: seedWin.lunchStart,
+          lunchEnd: seedWin.lunchEnd,
+          end: seedWin.end,
+        };
+        if (seedEmp?.shiftCode) next.shiftCode = seedEmp.shiftCode;
+      } else {
+        next.current6x1 = {
+          ...e.current6x1,
+          saturday: satOk
+            ? sat
+            : resolveSaturdayShift({ ...e, turno }, store),
+        };
+        // FourMed: gráfico 5x2 segue o cadastro (almoço editado no modal)
+        if (isFourMedWorkspace && e.current6x1?.start) {
+          next.optimizedShift5x2 = {
+            start: e.current6x1.start,
+            lunchStart: e.current6x1.lunchStart,
+            lunchEnd: e.current6x1.lunchEnd,
+            end: e.current6x1.end,
+          };
+        }
+      }
     }
 
     // Farmacêutico sempre cobre todos os cargos essenciais no mesmo turno
@@ -304,7 +371,23 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
   const overrides: DayOverridesMap = {};
   for (const [empId, days] of Object.entries(snapshot.overrides || {})) {
     if (!alive.has(empId)) continue;
-    overrides[empId] = days;
+    // FourMed: remove customShift do dia p/ o gráfico seguir o cadastro (almoço etc.)
+    if (isFourMedWorkspace) {
+      const cleaned: (typeof days) = {};
+      for (const [dayKey, ov] of Object.entries(days)) {
+        if (!ov) continue;
+        if (ov.isOff || ov.reason === 'ferias') {
+          const { customShift: _cs, autoGenerated: _ag, ...rest } = ov;
+          cleaned[Number(dayKey)] = rest;
+        } else if (!ov.customShift) {
+          cleaned[Number(dayKey)] = ov;
+        }
+        // customShift puro (arraste/antigo) → descarta
+      }
+      if (Object.keys(cleaned).length > 0) overrides[empId] = cleaned;
+    } else {
+      overrides[empId] = days;
+    }
   }
 
   return {
@@ -986,32 +1069,64 @@ export default function App() {
             : 'Flexível · Prioridade Abertura/Manhã';
       withStore = { ...withStore, pjAvailability: avail };
     }
+    // 5x2: cadastro do modal manda no gráfico (almoço/entrada/saída)
+    if (
+      !(withStore.contractType === 'PJ' && withStore.pjNoFixedSchedule) &&
+      withStore.current6x1
+    ) {
+      withStore = {
+        ...withStore,
+        optimizedShift5x2: {
+          start: withStore.current6x1.start,
+          lunchStart: withStore.current6x1.lunchStart,
+          lunchEnd: withStore.current6x1.lunchEnd,
+          end: withStore.current6x1.end,
+        },
+      };
+    }
     const prevEmp = employees.find((e) => e.id === withStore.id);
     const turnoChanged = Boolean(prevEmp && prevEmp.turno !== withStore.turno);
+    const hoursChanged = Boolean(
+      prevEmp &&
+        (prevEmp.current6x1?.start !== withStore.current6x1?.start ||
+          prevEmp.current6x1?.lunchStart !== withStore.current6x1?.lunchStart ||
+          prevEmp.current6x1?.lunchEnd !== withStore.current6x1?.lunchEnd ||
+          prevEmp.current6x1?.end !== withStore.current6x1?.end)
+    );
     setEmployees((prev) => {
       const exists = prev.some((e) => e.id === withStore.id);
       return exists
         ? prev.map((e) => (e.id === withStore.id ? withStore : e))
         : [...prev, withStore];
     });
-    // Troca de turno em PJ flexível: limpa escalas auto para realocar manhã/tarde
+    // Limpa customShift do dia: senão o gráfico ignora o almoço recém-salvo
     if (
-      turnoChanged &&
-      withStore.contractType === 'PJ' &&
-      withStore.pjNoFixedSchedule
+      hoursChanged ||
+      turnoChanged ||
+      (withStore.contractType === 'PJ' && withStore.pjNoFixedSchedule)
     ) {
       setOverrides((prev) => {
         const byDay = prev[withStore.id];
         if (!byDay) return prev;
-        const dayMap = { ...byDay };
+        const dayMap: typeof byDay = {};
         let changed = false;
-        for (const dayKey of Object.keys(dayMap)) {
-          const ov = dayMap[Number(dayKey)];
-          if (!ov?.autoGenerated) continue;
-          changed = true;
-          delete dayMap[Number(dayKey)];
+        for (const dayKey of Object.keys(byDay)) {
+          const day = Number(dayKey);
+          const ov = byDay[day];
+          if (!ov) continue;
+          if (ov.autoGenerated || (hoursChanged && ov.customShift && !ov.isOff)) {
+            changed = true;
+            if (ov.isOff || ov.reason === 'ferias') {
+              const { customShift: _cs, autoGenerated: _ag, ...rest } = ov;
+              dayMap[day] = rest;
+            }
+            continue;
+          }
+          dayMap[day] = ov;
         }
-        if (!changed) return prev;
+        if (!changed && Object.keys(dayMap).length === Object.keys(byDay).length) {
+          return prev;
+        }
         const next = { ...prev };
         if (Object.keys(dayMap).length === 0) delete next[withStore.id];
         else next[withStore.id] = dayMap;

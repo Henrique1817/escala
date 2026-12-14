@@ -17,7 +17,11 @@ export const FOURMED_SLUG = 'fourmed';
 
 export type FourMedShiftCode = 'A' | 'B' | 'Estudantil';
 
-/** Janelas oficiais de turno + almoço FourMed. */
+/**
+ * Janelas oficiais FourMed: 8h24 úteis + 1h36 de almoço.
+ * A = 08:00–18:00 · B = 09:00–19:00 (Henrique Queiroz / Fabiana).
+ * Almoço B começa 5 min após o fim do almoço A (sem sobreposição).
+ */
 export const FOURMED_SHIFTS: Record<
   FourMedShiftCode,
   { start: string; lunchStart: string; lunchEnd: string; end: string }
@@ -30,15 +34,15 @@ export const FOURMED_SHIFTS: Record<
   },
   B: {
     start: '09:00',
-    lunchStart: '13:26',
-    lunchEnd: '15:02',
+    lunchStart: '13:31', // 13:26 (fim A) + 5 min
+    lunchEnd: '15:07', // + 1h36
     end: '19:00',
   },
   Estudantil: {
     start: '08:00',
-    lunchStart: '13:26',
-    lunchEnd: '14:32',
-    end: '17:30',
+    lunchStart: '11:50',
+    lunchEnd: '13:26',
+    end: '18:00',
   },
 };
 
@@ -69,6 +73,13 @@ function turnoFromCode(code: FourMedShiftCode): WorkTurno {
 }
 
 const P = 'fourmed';
+
+/** Coringas / essenciais — barra azul no gráfico. */
+export const FOURMED_CORINGA_IDS = [
+  `${P}-emp-marcos`,
+  `${P}-emp-fabiana`,
+  `${P}-emp-vanessa`,
+] as const;
 
 /** Plantão de sábado (1 por semana): Abner, Danilo, Henrique Queiroz. */
 export const FOURMED_SATURDAY_ROTATION_IDS = [
@@ -206,7 +217,7 @@ const EMPS: EmpDef[] = [
     name: 'Fabiana Fontana',
     setor: 'compras',
     shift: 'B',
-    lunch: 'A',
+    lunch: 'B',
   },
   { id: 'fatima', name: 'Fatima Abrantes', setor: 'geral', pj: true },
   {
@@ -249,14 +260,14 @@ const EMPS: EmpDef[] = [
     name: 'Henrique Queiroz',
     setor: 'logistica',
     shift: 'B',
-    lunch: 'A',
+    lunch: 'B',
   },
   {
     id: 'marcos',
     name: 'Marcos Vinicius',
     setor: 'logistica',
     shift: 'A',
-    lunch: 'none',
+    lunch: 'A',
   },
   {
     id: 'matheus',
@@ -343,13 +354,16 @@ export const FOURMED_EMPLOYEES: Employee[] = EMPS.map((e) => {
       lunchEnd: win.lunchEnd,
       end: win.end,
     },
-    // 5x2 FourMed: folga sábado+domingo; almoço alongado → 8h24/dia
+    // 5x2 FourMed: folga sábado+domingo; almoço 1h36 → 8h24/dia
     restDays5x2: [0, 6] as [number, number],
     restMode: 'fixa' as const,
     shiftCode: code === 'Estudantil' ? 'E' : code,
     turno: turnoFromCode(code),
     pjNoFixedSchedule: false,
     allowOvertime: true,
+    isCoringa: (FOURMED_CORINGA_IDS as readonly string[]).includes(
+      `${P}-emp-${e.id}`
+    ),
   };
 });
 

@@ -144,6 +144,11 @@ export interface Employee {
   isSimulatedHire?: boolean;
   /** Se verdadeiro (padrão CLT), pode receber horas extras na simulação */
   allowOvertime?: boolean;
+  /**
+   * Coringa / essencial: destaque azul no gráfico da timeline
+   * (ex.: FourMed — Marcos, Fabiana, Vanessa).
+   */
+  isCoringa?: boolean;
 }
 
 export interface StoreConfig {

@@ -15,6 +15,7 @@ import {
   parseTimeToMinutes,
 } from './time';
 import { workedMinutesForTotals } from '../engine/scheduleEngine';
+import type { ShiftWindow } from '../types/schedule';
 
 /** Faixas visuais (só apresentação) — definidas pela hora de entrada. */
 type VisualBand = 'abertura' | 'intermediario' | 'tarde' | 'fechamento';
@@ -134,6 +135,189 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Horário habitual Seg–Sex (cadastro 5x2 / 6x1). */
+function resolveWeekdayShift(emp: Employee): ShiftWindow | null {
+  if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) return null;
+  const win = emp.optimizedShift5x2 ?? {
+    start: emp.current6x1.start,
+    lunchStart: emp.current6x1.lunchStart,
+    lunchEnd: emp.current6x1.lunchEnd,
+    end: emp.current6x1.end,
+  };
+  if (!win?.start || !win?.end) return null;
+  return win;
+}
+
+function buildWeekdayHoursOverviewHtml(params: {
+  store: StoreConfig;
+  employees: Employee[];
+  setores: Setor[];
+}): string {
+  const { store, employees, setores } = params;
+  const openMin = parseTimeToMinutes(store.openTime || '08:00');
+  const closeMin = parseTimeToMinutes(store.closeTime || '19:00');
+  const span = Math.max(60, closeMin - openMin);
+  const pctNum = (m: number) =>
+    Math.max(0, Math.min(100, ((m - openMin) / span) * 100));
+  const pct = (m: number) => `${pctNum(m)}%`;
+  const widthPct = (from: number, to: number) =>
+    `${Math.max(0.4, pctNum(to) - pctNum(from))}%`;
+
+  const hourMarks: string[] = [];
+  for (let h = Math.ceil(openMin / 60); h * 60 <= closeMin; h++) {
+    hourMarks.push(
+      `<span class="hov-tick" style="left:${pct(h * 60)}">${String(h).padStart(2, '0')}:00</span>`
+    );
+  }
+
+  const setorMap = new Map(setores.map((s) => [s.id, s]));
+  const bySetor = new Map<string, Employee[]>();
+  for (const emp of employees) {
+    const key = emp.setorId || '_none';
+    const list = bySetor.get(key) ?? [];
+    list.push(emp);
+    bySetor.set(key, list);
+  }
+
+  const orderedSetorIds = [
+    ...setores.map((s) => s.id).filter((id) => bySetor.has(id)),
+    ...[...bySetor.keys()].filter((id) => !setores.some((s) => s.id === id)),
+  ];
+
+  type Block = { title: string; color: string; rowsHtml: string };
+  const blocks: Block[] = [];
+
+  for (const setorId of orderedSetorIds) {
+    const emps = (bySetor.get(setorId) ?? []).slice().sort((a, b) =>
+      a.name.localeCompare(b.name, 'pt-BR')
+    );
+    if (!emps.length) continue;
+    const setor = setorMap.get(setorId);
+    const title = setor?.name ?? 'Sem setor';
+    const color = setor?.color ?? '#64748B';
+
+    const rowsHtml = emps
+      .map((emp) => {
+        const shift = resolveWeekdayShift(emp);
+        const sat = emp.current6x1?.saturday;
+        const satNote =
+          sat?.start && sat?.end
+            ? `<div class="hov-sat">Sáb ${escapeHtml(sat.start)}–${escapeHtml(sat.end)}</div>`
+            : '';
+        const coringa = emp.isCoringa
+          ? `<span class="hov-coringa">Coringa</span>`
+          : '';
+        const barColor = emp.isCoringa ? '#1D4ED8' : '#3B82F6';
+
+        if (!shift) {
+          return `<div class="hov-row">
+            <div class="hov-name">
+              <strong>${escapeHtml(emp.name)}</strong>
+              ${coringa}
+              <div class="hov-range">PJ flexível</div>
+              ${satNote}
+            </div>
+            <div class="hov-track">
+              <div class="hov-flex">Horário flexível / sob demanda</div>
+            </div>
+            <div class="hov-lunch muted">—</div>
+          </div>`;
+        }
+
+        const sMin = parseTimeToMinutes(shift.start);
+        const eMin = parseTimeToMinutes(shift.end);
+        const hasLunch =
+          Boolean(shift.lunchStart && shift.lunchEnd) &&
+          parseTimeToMinutes(shift.lunchEnd!) >
+            parseTimeToMinutes(shift.lunchStart!);
+        const lStart = hasLunch
+          ? parseTimeToMinutes(shift.lunchStart!)
+          : -1;
+        const lEnd = hasLunch ? parseTimeToMinutes(shift.lunchEnd!) : -1;
+        const lunchLabel = hasLunch
+          ? `${shift.lunchStart}–${shift.lunchEnd}`
+          : 'almoço a definir';
+
+        const bars: string[] = [];
+        if (hasLunch) {
+          bars.push(
+            `<div class="hov-bar" style="left:${pct(sMin)};width:${widthPct(sMin, lStart)};background:${barColor}"></div>`
+          );
+          bars.push(
+            `<div class="hov-lunch-gap" style="left:${pct(lStart)};width:${widthPct(lStart, lEnd)}" title="Almoço ${escapeHtml(lunchLabel)}"></div>`
+          );
+          bars.push(
+            `<div class="hov-bar" style="left:${pct(lEnd)};width:${widthPct(lEnd, eMin)};background:${barColor}"></div>`
+          );
+        } else {
+          bars.push(
+            `<div class="hov-bar" style="left:${pct(sMin)};width:${widthPct(sMin, eMin)};background:${barColor}"></div>`
+          );
+          bars.push(
+            `<div class="hov-lunch-miss" style="left:${pct(Math.min(eMin, openMin + span * 0.45))}">almoço a definir</div>`
+          );
+        }
+
+        const rangeLabel = `${shift.start}–${shift.end}`;
+        return `<div class="hov-row${emp.isCoringa ? ' hov-row-coringa' : ''}">
+          <div class="hov-name">
+            <strong>${escapeHtml(emp.name)}</strong>
+            ${coringa}
+            <div class="hov-range">${escapeHtml(rangeLabel)}</div>
+            ${satNote}
+          </div>
+          <div class="hov-track">
+            ${bars.join('')}
+            <span class="hov-edge hov-edge-l" style="left:${pct(sMin)}">${escapeHtml(shift.start)}</span>
+            <span class="hov-edge hov-edge-r" style="left:${pct(eMin)}">${escapeHtml(shift.end)}</span>
+          </div>
+          <div class="hov-lunch${hasLunch ? '' : ' hov-lunch-warn'}">${escapeHtml(lunchLabel)}</div>
+        </div>`;
+      })
+      .join('');
+
+    blocks.push({ title, color, rowsHtml });
+  }
+
+  // Duas colunas: metade dos blocos à esquerda
+  const mid = Math.ceil(blocks.length / 2);
+  const left = blocks.slice(0, mid);
+  const right = blocks.slice(mid);
+
+  const renderCol = (colBlocks: Block[]) =>
+    colBlocks
+      .map(
+        (b) => `<div class="hov-setor">
+          <div class="hov-setor-head">
+            <span class="hov-setor-dot" style="background:${b.color}"></span>
+            Setor: ${escapeHtml(b.title)}
+          </div>
+          <div class="hov-axis">${hourMarks.join('')}</div>
+          ${b.rowsHtml}
+        </div>`
+      )
+      .join('');
+
+  return `
+  <div class="hov-section page-break">
+    <div class="hov-banner">
+      <div>
+        <h2 class="hov-title">Horários dos colaboradores e almoço</h2>
+        <div class="hov-sub">Jornada habitual de segunda a sexta · expediente ${escapeHtml(store.openTime)}–${escapeHtml(store.closeTime)}</div>
+      </div>
+      <div class="hov-legend">
+        <span class="hov-leg"><i class="hov-leg-work"></i> Jornada de trabalho</span>
+        <span class="hov-leg"><i class="hov-leg-lunch"></i> Almoço</span>
+        <span class="hov-leg"><i class="hov-leg-coringa"></i> Coringa / essencial</span>
+      </div>
+    </div>
+    <div class="hov-grid">
+      <div class="hov-col">${renderCol(left)}</div>
+      <div class="hov-col">${renderCol(right)}</div>
+    </div>
+  </div>`;
+}
+
 function downloadTextFile(content: string, filename: string, mime: string) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -219,8 +403,15 @@ export async function exportScheduleToPdf(params: {
     store,
     employees,
     cargos,
+    setores,
     dayAnalyses,
   } = params;
+
+  const weekdayHoursHtml = buildWeekdayHoursOverviewHtml({
+    store,
+    employees,
+    setores,
+  });
 
   const monthName = MONTH_NAMES[monthIndex];
   const monthNameUpper = monthName.toUpperCase();
@@ -927,6 +1118,198 @@ export async function exportScheduleToPdf(params: {
       padding: 1px 4px;
       white-space: nowrap;
     }
+
+    /* —— Horários habituais + almoço (final do PDF) —— */
+    .page-break { margin-top: 6mm; padding-top: 4mm; border-top: 0.4mm solid #dbe2ea; }
+    .hov-section { width: 100%; }
+    .hov-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      background: linear-gradient(90deg, #1e3a5f 0%, #2563eb 100%);
+      color: #fff;
+      border-radius: 2.2mm;
+      padding: 3mm 4mm;
+      margin-bottom: 3mm;
+    }
+    .hov-title {
+      margin: 0;
+      font-size: 12pt;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+    .hov-sub { font-size: 8pt; opacity: 0.9; margin-top: 1px; }
+    .hov-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 7.5pt; }
+    .hov-leg { display: inline-flex; align-items: center; gap: 5px; }
+    .hov-leg i {
+      display: inline-block;
+      width: 14px;
+      height: 8px;
+      border-radius: 1px;
+    }
+    .hov-leg-work { background: #3B82F6; }
+    .hov-leg-lunch {
+      background: #fef3c7;
+      border: 1px dashed #d97706;
+      box-sizing: border-box;
+    }
+    .hov-leg-coringa { background: #1D4ED8; }
+    .hov-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4mm;
+      width: 100%;
+    }
+    .hov-col { min-width: 0; }
+    .hov-setor {
+      border: 0.25mm solid #dbe2ea;
+      border-radius: 2mm;
+      padding: 2mm 2.5mm 2.5mm;
+      margin-bottom: 3mm;
+      background: #fff;
+      break-inside: avoid;
+    }
+    .hov-setor-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 8.5pt;
+      font-weight: 750;
+      color: #0f2440;
+      margin-bottom: 1.5mm;
+    }
+    .hov-setor-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .hov-axis {
+      position: relative;
+      height: 12px;
+      margin: 0 0 1mm 0;
+      margin-left: 42mm;
+      margin-right: 28mm;
+      border-bottom: 0.2mm solid #e2e8f0;
+    }
+    .hov-tick {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
+      font-size: 6pt;
+      color: #94a3b8;
+      font-weight: 600;
+    }
+    .hov-row {
+      display: grid;
+      grid-template-columns: 42mm 1fr 28mm;
+      gap: 2mm;
+      align-items: center;
+      padding: 1.2mm 0;
+      border-top: 0.15mm solid #f1f5f9;
+    }
+    .hov-row-coringa { background: #eff6ff; border-radius: 1.2mm; }
+    .hov-name { min-width: 0; }
+    .hov-name strong {
+      font-size: 8pt;
+      font-weight: 700;
+      color: #0f172a;
+      display: inline;
+    }
+    .hov-coringa {
+      display: inline-block;
+      margin-left: 4px;
+      font-size: 6pt;
+      font-weight: 800;
+      background: #1D4ED8;
+      color: #fff;
+      border-radius: 1mm;
+      padding: 0 4px;
+      vertical-align: middle;
+    }
+    .hov-range {
+      font-size: 7pt;
+      color: #64748b;
+      font-weight: 600;
+      margin-top: 1px;
+    }
+    .hov-sat {
+      font-size: 6.2pt;
+      color: #94a3b8;
+      margin-top: 1px;
+    }
+    .hov-track {
+      position: relative;
+      height: 16px;
+      background: #f8fafc;
+      border: 0.2mm solid #e2e8f0;
+      border-radius: 1.2mm;
+      overflow: visible;
+    }
+    .hov-bar {
+      position: absolute;
+      top: 2px;
+      height: 12px;
+      border-radius: 1mm;
+      min-width: 1px;
+    }
+    .hov-lunch-gap {
+      position: absolute;
+      top: 1px;
+      height: 14px;
+      background: repeating-linear-gradient(
+        -45deg,
+        #fef3c7,
+        #fef3c7 2px,
+        #fde68a 2px,
+        #fde68a 4px
+      );
+      border: 0.25mm dashed #d97706;
+      border-radius: 1mm;
+      box-sizing: border-box;
+    }
+    .hov-lunch-miss {
+      position: absolute;
+      top: 1px;
+      font-size: 5.5pt;
+      font-weight: 700;
+      color: #b45309;
+      background: #fffbeb;
+      border: 0.25mm dashed #f59e0b;
+      border-radius: 1mm;
+      padding: 1px 3px;
+      white-space: nowrap;
+      transform: translateX(-20%);
+    }
+    .hov-edge {
+      position: absolute;
+      top: -1px;
+      font-size: 5.5pt;
+      font-weight: 700;
+      color: #334155;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .hov-edge-l { transform: translateX(2px); }
+    .hov-edge-r { transform: translateX(calc(-100% - 2px)); }
+    .hov-flex {
+      font-size: 7pt;
+      color: #7c3aed;
+      font-weight: 600;
+      padding: 2px 6px;
+    }
+    .hov-lunch {
+      font-size: 7.2pt;
+      font-weight: 700;
+      color: #0f172a;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .hov-lunch-warn { color: #b45309; }
+    .hov-lunch.muted { color: #94a3b8; font-weight: 600; }
+
     @media print {
       .no-print { display: none !important; }
       .export-root { width: auto !important; }
@@ -987,6 +1370,8 @@ export async function exportScheduleToPdf(params: {
   <div class="cards-grid">
     ${employeeCardsHtml}
   </div>
+
+  ${weekdayHoursHtml}
   </div>
 
   <script>
@@ -1105,17 +1490,38 @@ async function renderHtmlToPdfDownload(html: string, filename: string) {
   const usableWidth = pageWidth - marginX * 2;
   const usableHeight = pageHeight - marginTop - marginBottom;
 
-  let imgWidth = usableWidth;
-  let imgHeight = (canvas.height * imgWidth) / canvas.width;
-  if (imgHeight > usableHeight) {
-    const scale = usableHeight / imgHeight;
-    imgHeight = usableHeight;
-    imgWidth = imgWidth * scale;
+  // Largura fixa na página; altura pode ocupar várias páginas (sem encolher)
+  const imgWidth = usableWidth;
+  const imgHeight = (canvas.height * imgWidth) / canvas.width;
+  const pageCount = Math.max(1, Math.ceil(imgHeight / usableHeight));
+  const pxPerPage = Math.floor(canvas.height / pageCount);
+
+  for (let page = 0; page < pageCount; page++) {
+    if (page > 0) pdf.addPage();
+    const srcY = page * pxPerPage;
+    const srcH = Math.min(pxPerPage, canvas.height - srcY);
+    const slice = document.createElement('canvas');
+    slice.width = canvas.width;
+    slice.height = srcH;
+    const ctx = slice.getContext('2d');
+    if (!ctx) continue;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, slice.width, slice.height);
+    ctx.drawImage(
+      canvas,
+      0,
+      srcY,
+      canvas.width,
+      srcH,
+      0,
+      0,
+      canvas.width,
+      srcH
+    );
+    const sliceH = (srcH * imgWidth) / canvas.width;
+    const imgData = slice.toDataURL('image/jpeg', 0.96);
+    pdf.addImage(imgData, 'JPEG', marginX, marginTop, imgWidth, sliceH);
   }
-  const x = marginX + (usableWidth - imgWidth) / 2;
-  const y = marginTop;
-  const imgData = canvas.toDataURL('image/jpeg', 0.96);
-  pdf.addImage(imgData, 'JPEG', x, y, imgWidth, imgHeight);
   pdf.save(filename);
   host.remove();
 }

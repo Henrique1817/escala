@@ -137,19 +137,23 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     employee?.current6x1.restDayOfWeek ?? 0
   );
 
-  // 5x2: domingo fixo + 2ª folga Seg–Sex (rotativa; igual em 8h24 e 9h)
-  const [restMode, setRestMode] = useState<'rotativa' | 'fixa'>(
-    isFiveByTwoMode(scheduleMode)
-      ? 'rotativa'
-      : (employee?.restMode ?? 'rotativa')
-  );
+  // 5x2: domingo + 2ª folga (Seg–Sex rotativa, ou sáb=6 fixo FourMed)
   const initialRotating =
     employee?.restDays5x2.find((d) => d !== 0) ??
     employee?.restDays5x2[1] ??
     2;
+  const weekendRestSeed = initialRotating === 6;
+  const [restMode, setRestMode] = useState<'rotativa' | 'fixa'>(
+    weekendRestSeed
+      ? 'fixa'
+      : isFiveByTwoMode(scheduleMode)
+        ? 'rotativa'
+        : (employee?.restMode ?? 'rotativa')
+  );
   const [rest5x2Rotating, setRest5x2Rotating] = useState(
     initialRotating === 0 ? 2 : initialRotating
   );
+  const [isCoringa, setIsCoringa] = useState(Boolean(employee?.isCoringa));
   const [shiftCode, setShiftCode] = useState(employee?.shiftCode ?? '1');
   const [turno, setTurno] = useState<WorkTurno>(
     employee?.turno ??
@@ -234,18 +238,21 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     },
     restDays5x2: isFarmaDraft
       ? ([0, 0] as [number, number])
-      : [0, Number(rest5x2Rotating) || 2],
-    // Farmacêutico: sem 2ª folga. Demais no 5x2: rotativa.
+      : ([0, Number(rest5x2Rotating) || 2] as [number, number]),
+    // Farmacêutico: sem 2ª folga. Sáb+dom (6): fixa. Senão: escolha do form.
     restMode: isFarmaDraft
       ? 'fixa'
-      : isFiveByTwoMode(scheduleMode)
-        ? 'rotativa'
-        : restMode,
+      : Number(rest5x2Rotating) === 6
+        ? 'fixa'
+        : isFiveByTwoMode(scheduleMode)
+          ? restMode
+          : restMode,
     optimizedShift5x2: optimizedFromForm,
     shiftCode:
       shiftCode ||
       (turno === 'manha' ? '1' : turno === 'intermediario' ? '3' : '2'),
     turno,
+    isCoringa,
     pjNoFixedSchedule: contractType === 'PJ' ? pjNoFixedSchedule : false,
     pjAvailability: contractType === 'PJ' ? pjAvailability : undefined,
     pjHourlyRate: contractType === 'PJ' ? Number(pjHourlyRate) || 0 : undefined,
@@ -434,6 +441,18 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   ? ' · cobre lacunas do Atendente 1'
                   : ''}
               </p>
+              <label className="mt-2 flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isCoringa}
+                  onChange={(e) => setIsCoringa(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                Coringa / essencial
+                <span className="font-normal text-slate-500">
+                  (barra azul no gráfico)
+                </span>
+              </label>
             </div>
           </div>
 

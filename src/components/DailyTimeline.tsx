@@ -41,6 +41,13 @@ const TURNO_BAR: Record<
   tarde: { fill: '#10B98155', border: '#059669', label: 'Tarde' },
 };
 
+/** Coringas / essenciais — azul forte */
+const CORINGA_BAR = {
+  fill: '#2563EB66',
+  border: '#1D4ED8',
+  label: 'Coringa',
+};
+
 function resolveBarTurno(
   emp: Employee,
   shift: ShiftWindow | null,
@@ -648,6 +655,11 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                             >
                               {emp.name}
                             </span>
+                            {emp.isCoringa && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-600 text-white shrink-0">
+                                Coringa
+                              </span>
+                            )}
                             {isPJ ? (
                               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
                                 PJ
@@ -819,7 +831,9 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                                   activeShift,
                                   store
                                 );
-                                const barColors = TURNO_BAR[barTurno];
+                                const barColors = emp.isCoringa
+                                  ? CORINGA_BAR
+                                  : TURNO_BAR[barTurno];
 
                                 return (
                                   <>
