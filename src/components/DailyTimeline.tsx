@@ -165,24 +165,31 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
       ? cargos
       : cargos.filter((c) => c.setorId === selectedSetorId);
 
+  // PJ farmacêutico fica no cargo Farmacêutico (não em seção separada)
   const timelineSections: {
     key: string;
     name: string;
     color: string;
     rows: DayEmployeeSchedule[];
     gapName?: string;
-    isPjSection?: boolean;
   }[] = visibleCargos
     .map((cargo) => {
       const rows = analysis.schedules
-        .filter(
-          (s) =>
-            s.cargo.id === cargo.id && s.employee.contractType !== 'PJ'
-        )
+        .filter((s) => s.cargo.id === cargo.id)
         .slice()
-        .sort((a, b) =>
-          a.employee.name.localeCompare(b.employee.name, 'pt-BR')
-        );
+        .sort((a, b) => {
+          const aPj = a.employee.contractType === 'PJ' ? 1 : 0;
+          const bPj = b.employee.contractType === 'PJ' ? 1 : 0;
+          if (aPj !== bPj) return aPj - bPj;
+          const aStart = a.shift
+            ? parseTimeToMinutes(a.shift.start)
+            : Number.MAX_SAFE_INTEGER;
+          const bStart = b.shift
+            ? parseTimeToMinutes(b.shift.start)
+            : Number.MAX_SAFE_INTEGER;
+          if (aStart !== bStart) return aStart - bStart;
+          return a.employee.name.localeCompare(b.employee.name, 'pt-BR');
+        });
       return {
         key: cargo.id,
         name: cargo.name,
@@ -196,30 +203,6 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
         s.rows.length > 0 ||
         analysis.criticalGaps.some((g) => g.cargoName === s.gapName)
     );
-
-  const pjRows = analysis.schedules
-    .filter((s) => s.employee.contractType === 'PJ')
-    .slice()
-    .sort((a, b) => {
-      // Manhã/abertura antes de tarde/fechamento
-      const aStart = a.shift
-        ? parseTimeToMinutes(a.shift.start)
-        : Number.MAX_SAFE_INTEGER;
-      const bStart = b.shift
-        ? parseTimeToMinutes(b.shift.start)
-        : Number.MAX_SAFE_INTEGER;
-      if (aStart !== bStart) return aStart - bStart;
-      return a.employee.name.localeCompare(b.employee.name, 'pt-BR');
-    });
-  if (pjRows.length > 0) {
-    timelineSections.push({
-      key: '__pj_cover__',
-      name: 'PJ · Cobertura',
-      color: '#7C3AED',
-      rows: pjRows,
-      isPjSection: true,
-    });
-  }
 
   const [dragState, setDragState] = useState<DragState | null>(null);
   const trackRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -561,9 +544,7 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
           return (
             <div
               key={section.key}
-              className={`p-3 sm:p-4 min-w-[720px] ${
-                section.isPjSection ? 'bg-purple-50/40' : ''
-              }`}
+              className="p-3 sm:p-4 min-w-[720px]"
             >
               {/* Role Header + Gap Bar */}
               <div className="flex items-center gap-3 mb-2.5">
@@ -705,24 +686,14 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                               {` · S ${shiftParts.saida}`}
                             </div>
                           )}
-                          {(cover || section.isPjSection) && (
+                          {cover && (
                             <div className="pl-4 flex flex-wrap gap-1 mt-0.5">
-                              {cover && (
-                                <span
-                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200"
-                                  title={cover}
-                                >
-                                  {cover}
-                                </span>
-                              )}
-                              {section.isPjSection && (
-                                <span
-                                  className="text-[9px] text-slate-400"
-                                  title={row.cargo.name}
-                                >
-                                  {row.cargo.name}
-                                </span>
-                              )}
+                              <span
+                                className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200"
+                                title={cover}
+                              >
+                                {cover}
+                              </span>
                             </div>
                           )}
                         </div>

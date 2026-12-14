@@ -10,7 +10,7 @@ import {
  * Suba este número para republicar a equipe no link
  * (substitui cache local do demo antigo).
  */
-export const DATA_SEED_VERSION = 8;
+export const DATA_SEED_VERSION = 9;
 
 export const INITIAL_STORE: StoreConfig = {
   id: 'store-1',
@@ -223,8 +223,9 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       weeklyHours: 40,
       restDayOfWeek: 0,
     },
-    restDays5x2: [0, 2],
-    restMode: 'rotativa',
+    // Farmacêutico: sem 2ª folga (só domingo / loja fechada)
+    restDays5x2: [0, 0],
+    restMode: 'fixa',
     shiftCode: 'PJ',
     turno: 'manha',
     pjNoFixedSchedule: true,
@@ -247,10 +248,11 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       lunchEnd: '',
       end: '21:00',
       weeklyHours: 40,
-      restDayOfWeek: 4,
+      restDayOfWeek: 0,
     },
-    restDays5x2: [0, 5],
-    restMode: 'rotativa',
+    // Farmacêutico: sem 2ª folga (só domingo / loja fechada)
+    restDays5x2: [0, 0],
+    restMode: 'fixa',
     shiftCode: 'PJ',
     turno: 'tarde',
     pjNoFixedSchedule: true,

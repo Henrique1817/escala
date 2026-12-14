@@ -11,6 +11,7 @@ import { Cargo, Employee, Setor, StoreConfig } from '../types/schedule';
 import {
   calculateEmployeeMonthlyCost,
   convert6x1To5x2Shift,
+  isFarmaceuticoEmployee,
 } from '../engine/scheduleEngine';
 import {
   WEEKDAY_NAMES,
@@ -200,9 +201,16 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                       5x2
                     </div>
                     {isPJ && emp.pjNoFixedSchedule ? (
-                      <span className="text-[11px] text-purple-600">
-                        {emp.pjAvailability ?? 'Flexível / sob demanda'}
-                      </span>
+                      <div className="space-y-0.5">
+                        <span className="text-[11px] text-purple-600">
+                          {emp.pjAvailability ?? 'Flexível / sob demanda'}
+                        </span>
+                        {isFarmaceuticoEmployee(emp, cargos) && (
+                          <div className="text-[10px] font-semibold text-emerald-700">
+                            Todos os dias · sem 2ª folga
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <ShiftBreakdown shift={converted5x2} accent="emerald" />
                     )}
@@ -383,6 +391,11 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                               {emp.pjAvailability}
                             </div>
                           )}
+                          {isFarmaceuticoEmployee(emp, cargos) && (
+                            <div className="text-[10px] font-semibold text-emerald-700">
+                              Todos os dias · sem 2ª folga
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div>
@@ -394,15 +407,23 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                             />
                           </div>
                           <div className="text-[10px] text-slate-400 mt-1 pl-4">
-                            Dom +{' '}
-                            {WEEKDAY_NAMES[
-                              emp.restDays5x2.find((d) => d !== 0) ??
-                                emp.restDays5x2[1] ??
-                                2
-                            ].slice(0, 3)}
-                            {emp.restMode === 'fixa'
-                              ? ' (fixa)'
-                              : ' (rot.)'}
+                            {isFarmaceuticoEmployee(emp, cargos) ? (
+                              <span className="font-semibold text-emerald-700">
+                                Todos os dias · sem 2ª folga
+                              </span>
+                            ) : (
+                              <>
+                                Dom +{' '}
+                                {WEEKDAY_NAMES[
+                                  emp.restDays5x2.find((d) => d !== 0) ??
+                                    emp.restDays5x2[1] ??
+                                    2
+                                ].slice(0, 3)}
+                                {emp.restMode === 'fixa'
+                                  ? ' (fixa)'
+                                  : ' (rot.)'}
+                              </>
+                            )}
                           </div>
                         </div>
                       )}
