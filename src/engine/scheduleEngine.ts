@@ -15,6 +15,7 @@ import {
   ShiftWindow,
   StoreConfig,
   isFiveByTwoMode,
+  isNineHourFiveByTwo,
 } from '../types/schedule';
 import {
   formatMinutesToTime,
@@ -614,6 +615,396 @@ function isAtLunchAtMinute(shift: ShiftWindow, minute: number): boolean {
   return minute >= lunch.start && minute < lunch.end;
 }
 
+/** PJ flexível: 9h úteis (modo 9h) ou 8h24; almoço sempre 1h. */
+export const PJ_LUNCH_MINUTES = 60;
+
+export function pjWeekdayWorkMinutes(mode: ScheduleMode): number {
+  return isNineHourFiveByTwo(mode) ? 9 * 60 : 8 * 60 + 24;
+}
+
+function snapToStep(min: number, step = 15): number {
+  return Math.round(min / step) * step;
+}
+
+function pjPrefersMorning(emp: Employee): boolean {
+  if (emp.turno === 'manha') return true;
+  if (emp.turno === 'tarde') return false;
+  const hint = `${emp.pjAvailability ?? ''} ${emp.name}`.toLowerCase();
+  if (/tarde|fechamento|noite/.test(hint)) return false;
+  if (/manh|abertura|open/.test(hint)) return true;
+  return true;
+}
+
+/**
+ * Cargos dos "requisitos mínimos" diários (ex.: balconista, atendente, farmacêutico).
+ * Fallback: todos requiredWhileOpen.
+ */
+function minimumRequirementCargos(cargos: Cargo[]): Cargo[] {
+  const daily = cargos.filter((c) => getRequiredDailyMin(c) > 0);
+  if (daily.length > 0) return daily;
+  return cargos.filter((c) => c.requiredWhileOpen);
+}
+
+/**
+ * Com `lunchEmpId` em almoço, a loja ainda tem ≥ minPeople trabalhando
+ * e todos os requisitos mínimos de cargo cobertos.
+ */
+function storeMeetsMinRequirementsAt(
+  schedules: DayEmployeeSchedule[],
+  cargos: Cargo[],
+  store: StoreConfig,
+  minute: number,
+  lunchEmpId: string
+): boolean {
+  let working = 0;
+  const byCargo: Record<string, number> = {};
+
+  for (const s of schedules) {
+    if (s.isOff || !s.shift) continue;
+    if (s.employee.id === lunchEmpId) continue;
+    if (!isEmployeeWorkingAtMinute(s.shift, minute)) continue;
+    working++;
+    byCargo[s.cargo.id] = (byCargo[s.cargo.id] || 0) + 1;
+    if (s.coversCargoId) {
+      byCargo[s.coversCargoId] = (byCargo[s.coversCargoId] || 0) + 1;
+    }
+    for (const extra of getMultiCoverCargoIds(s.employee, cargos)) {
+      if (extra === s.cargo.id || extra === s.coversCargoId) continue;
+      byCargo[extra] = (byCargo[extra] || 0) + 1;
+    }
+  }
+
+  if (working < store.minPeople) return false;
+
+  for (const c of minimumRequirementCargos(cargos)) {
+    const need = Math.max(1, c.minPerHour || 1, getRequiredDailyMin(c));
+    if ((byCargo[c.id] || 0) < need) return false;
+  }
+  return true;
+}
+
+function lunchWindowMeetsMinRequirements(
+  schedules: DayEmployeeSchedule[],
+  cargos: Cargo[],
+  store: StoreConfig,
+  lunchEmpId: string,
+  lunchStart: number,
+  lunchEnd: number,
+  step = 10
+): boolean {
+  for (let m = lunchStart; m < lunchEnd; m += step) {
+    if (
+      !storeMeetsMinRequirementsAt(schedules, cargos, store, m, lunchEmpId)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function findPjLunchStart(params: {
+  schedules: DayEmployeeSchedule[];
+  cargos: Cargo[];
+  store: StoreConfig;
+  empId: string;
+  start: number;
+  end: number;
+  lunchDur: number;
+  preferMorning: boolean;
+}): number | null {
+  const { schedules, cargos, store, empId, start, end, lunchDur, preferMorning } =
+    params;
+  const earliest = start + 90;
+  const latest = end - 90 - lunchDur;
+  if (latest < earliest) {
+    // Janela apertada: tenta centro
+    const mid = snapToStep(start + Math.floor((end - start - lunchDur) / 2));
+    if (
+      mid >= start + 45 &&
+      mid + lunchDur <= end - 45 &&
+      lunchWindowMeetsMinRequirements(
+        schedules,
+        cargos,
+        store,
+        empId,
+        mid,
+        mid + lunchDur
+      )
+    ) {
+      return mid;
+    }
+    return null;
+  }
+
+  const candidates: number[] = [];
+  for (let t = earliest; t <= latest; t += 15) candidates.push(t);
+  // Preferência: manhã almoça mais cedo (~12h); tarde mais tarde (~16h)
+  const ideal = preferMorning
+    ? parseTimeToMinutes('12:00')
+    : parseTimeToMinutes('16:00');
+  candidates.sort(
+    (a, b) => Math.abs(a - ideal) - Math.abs(b - ideal) || a - b
+  );
+
+  for (const lunchStart of candidates) {
+    if (
+      lunchWindowMeetsMinRequirements(
+        schedules,
+        cargos,
+        store,
+        empId,
+        lunchStart,
+        lunchStart + lunchDur
+      )
+    ) {
+      return lunchStart;
+    }
+  }
+  return null;
+}
+
+/**
+ * Aloca PJ flexíveis automaticamente: jornada maleável de 9h (ou 8h24) + 1h almoço.
+ * Almoço só entra se, naquele horário, a loja mantém os requisitos mínimos
+ * (minPeople + cargos com requiredDailyMin) cobertos sem o PJ.
+ */
+function autoAllocateFlexiblePjs(params: {
+  schedules: DayEmployeeSchedule[];
+  cargos: Cargo[];
+  store: StoreConfig;
+  mode: ScheduleMode;
+  openMin: number;
+  closeMin: number;
+  isSaturday: boolean;
+  year: number;
+  monthIndex: number;
+  day: number;
+  dayOfWeek: number;
+  overrides: DayOverridesMap;
+}): {
+  schedules: DayEmployeeSchedule[];
+  assignments: {
+    empId: string;
+    shift: ShiftWindow;
+    coversCargoId?: string;
+  }[];
+} {
+  const {
+    cargos,
+    store,
+    mode,
+    openMin,
+    closeMin,
+    isSaturday,
+    year,
+    monthIndex,
+    day,
+    dayOfWeek,
+    overrides,
+  } = params;
+  const next = [...params.schedules];
+  const assignments: {
+    empId: string;
+    shift: ShiftWindow;
+    coversCargoId?: string;
+  }[] = [];
+
+  const weekIndex = getSundayWeekIndexInMonth(year, monthIndex, day);
+  const workMin = isSaturday
+    ? SATURDAY_WORK_MINUTES
+    : pjWeekdayWorkMinutes(mode);
+  const lunchDur = isSaturday ? 0 : PJ_LUNCH_MINUTES;
+  const span = workMin + lunchDur;
+
+  const freeIdx = next
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => {
+      if (!s.isPjFlexible) return false;
+      const ov = overrides[s.employee.id]?.[day];
+      if (ov?.isOff === true) return false;
+      // Horário manual (não auto) permanece; autoGenerated é recalculado
+      if (ov?.customShift && !ov.autoGenerated) return false;
+      if (s.shift) return false;
+      if (s.isOff) return false;
+      // Folga rotativa 5x2 (igual CLT), exceto se override forçou trabalho
+      if (isFiveByTwoMode(mode) && dayOfWeek !== 0) {
+        const rotating = getRotatingSecondRestDay(s.employee, weekIndex, mode);
+        if (dayOfWeek === rotating) return false;
+      }
+      return true;
+    })
+    // Manhã/abertura primeiro; tarde/fechamento depois
+    .sort((a, b) => {
+      const am = pjPrefersMorning(a.s.employee) ? 0 : 1;
+      const bm = pjPrefersMorning(b.s.employee) ? 0 : 1;
+      return am - bm;
+    });
+
+  // Marca folga rotativa nos PJ flexíveis sem override
+  for (let i = 0; i < next.length; i++) {
+    const s = next[i];
+    if (!s.isPjFlexible || s.shift || s.isOff) continue;
+    if (overrides[s.employee.id]?.[day]?.isOff !== undefined) continue;
+    if (overrides[s.employee.id]?.[day]?.customShift) continue;
+    if (!isFiveByTwoMode(mode) || dayOfWeek === 0) continue;
+    const rotating = getRotatingSecondRestDay(s.employee, weekIndex, mode);
+    if (dayOfWeek === rotating) {
+      next[i] = {
+        ...s,
+        isOff: true,
+        shift: null,
+        workedMinutes: 0,
+        shiftLabel: 'F',
+      };
+    }
+  }
+
+  // 1ª passagem: encaixa jornada maleável (almoço provisório no horário ideal)
+  const placedIdx: number[] = [];
+  for (const { s, i } of freeIdx) {
+    if (next[i].isOff) continue;
+
+    const preferMorning = pjPrefersMorning(s.employee);
+    let start: number;
+    let end: number;
+    if (preferMorning) {
+      start = openMin;
+      end = Math.min(closeMin, start + span);
+      if (end - start < workMin + (lunchDur > 0 ? lunchDur : 0) - 5) {
+        end = Math.min(closeMin, openMin + span);
+        start = Math.max(openMin, end - span);
+      }
+    } else {
+      end = closeMin;
+      start = Math.max(openMin, end - span);
+      if (end - start < workMin + (lunchDur > 0 ? lunchDur : 0) - 5) {
+        start = openMin;
+        end = Math.min(closeMin, start + span);
+      }
+    }
+
+    start = snapToStep(start);
+    end = snapToStep(end);
+    if (end <= start + workMin) continue;
+
+    let lunchStart = '';
+    let lunchEnd = '';
+    if (lunchDur > 0) {
+      const ideal = preferMorning
+        ? parseTimeToMinutes('12:00')
+        : parseTimeToMinutes('16:00');
+      let ls = Math.max(start + 90, Math.min(ideal, end - 90 - lunchDur));
+      ls = snapToStep(ls);
+      if (ls + lunchDur > end - 45) ls = end - 45 - lunchDur;
+      if (ls < start + 45) ls = start + 45;
+      lunchStart = formatMinutesToTime(ls);
+      lunchEnd = formatMinutesToTime(ls + lunchDur);
+    }
+
+    const shift: ShiftWindow = {
+      start: formatMinutesToTime(start),
+      lunchStart,
+      lunchEnd,
+      end: formatMinutesToTime(end),
+    };
+
+    next[i] = {
+      ...next[i],
+      isOff: false,
+      shift,
+      workedMinutes: getWorkedMinutes(shift),
+      shiftLabel: 'PJ',
+    };
+    placedIdx.push(i);
+  }
+
+  // 2ª passagem: ajusta almoço só onde os 3 requisitos mínimos continuam ok
+  for (const i of placedIdx) {
+    const s = next[i];
+    if (!s.shift || lunchDur <= 0) {
+      if (s.shift) {
+        assignments.push({ empId: s.employee.id, shift: s.shift });
+      }
+      continue;
+    }
+
+    const preferMorning = pjPrefersMorning(s.employee);
+    const start = parseTimeToMinutes(s.shift.start);
+    const end = parseTimeToMinutes(s.shift.end);
+    const ls = findPjLunchStart({
+      schedules: next,
+      cargos,
+      store,
+      empId: s.employee.id,
+      start,
+      end,
+      lunchDur,
+      preferMorning,
+    });
+
+    let shift = s.shift;
+    if (ls != null) {
+      shift = {
+        ...s.shift,
+        lunchStart: formatMinutesToTime(ls),
+        lunchEnd: formatMinutesToTime(ls + lunchDur),
+      };
+    } else {
+      // Sem janela segura: tenta deslocar a jornada (±1h) até achar almoço válido
+      let found: ShiftWindow | null = null;
+      for (const delta of [0, -60, 60, -30, 30, -90, 90]) {
+        const st = snapToStep(
+          Math.max(openMin, start + delta)
+        );
+        const en = Math.min(closeMin, st + span);
+        if (en - st < workMin + lunchDur - 5) continue;
+        const lunch = findPjLunchStart({
+          schedules: next.map((row, idx) =>
+            idx === i
+              ? {
+                  ...row,
+                  shift: {
+                    start: formatMinutesToTime(st),
+                    lunchStart: '',
+                    lunchEnd: '',
+                    end: formatMinutesToTime(en),
+                  },
+                }
+              : row
+          ),
+          cargos,
+          store,
+          empId: s.employee.id,
+          start: st,
+          end: en,
+          lunchDur,
+          preferMorning,
+        });
+        if (lunch == null) continue;
+        found = {
+          start: formatMinutesToTime(st),
+          lunchStart: formatMinutesToTime(lunch),
+          lunchEnd: formatMinutesToTime(lunch + lunchDur),
+          end: formatMinutesToTime(en),
+        };
+        break;
+      }
+      if (found) shift = found;
+      // Se ainda não houver janela, mantém provisório (melhor ter farmacêutico
+      // na loja); o relatório de almoço aponta o risco.
+    }
+
+    next[i] = {
+      ...next[i],
+      shift,
+      workedMinutes: getWorkedMinutes(shift),
+    };
+    assignments.push({ empId: s.employee.id, shift });
+  }
+
+  return { schedules: next, assignments };
+}
+
 /**
  * Relatório de almoço (somente leitura — não altera horários CLT/PJ).
  * Conta quantas pessoas almoçam juntas e se cargos obrigatórios ficam descobertos.
@@ -872,10 +1263,16 @@ export function analyzeDay(params: {
     const setor = setorMap.get(emp.setorId) ?? fallbackSetor;
     const override = overrides[emp.id]?.[day];
 
-    // PJ sem horário fixo
+    // PJ sem horário fixo (manual respeitado; autoGenerated é recalculado depois)
     if (emp.contractType === 'PJ' && emp.pjNoFixedSchedule) {
-      if (override?.customShift && !override.isOff) {
-        let pjShift = override.customShift;
+      const manualShift =
+        override?.customShift &&
+        !override.isOff &&
+        !override.autoGenerated
+          ? override.customShift
+          : null;
+      if (manualShift) {
+        let pjShift = manualShift;
         if (isSatOrHoliday) {
           const sM = Math.max(openMin, parseTimeToMinutes(pjShift.start));
           const eM = Math.min(closeMin, parseTimeToMinutes(pjShift.end));
@@ -1046,13 +1443,24 @@ export function analyzeDay(params: {
     };
   });
 
-  // Não aloca PJ automaticamente — horários PJ são manuais / sob demanda.
-  // Lacunas aparecem nos alertas para o usuário cobrir com "Cobrir com PJ".
-  const autoPjAssignments: {
-    empId: string;
-    shift: ShiftWindow;
-    coversCargoId?: string;
-  }[] = [];
+  // PJ flexível: aloca 9h (ou 8h24) + 1h almoço, horários maleáveis.
+  // Almoço só em janela em que a loja mantém os requisitos mínimos.
+  const autoPj = autoAllocateFlexiblePjs({
+    schedules,
+    cargos,
+    store,
+    mode,
+    openMin,
+    closeMin,
+    isSaturday: isSatOrHoliday,
+    year,
+    monthIndex,
+    day,
+    dayOfWeek,
+    overrides,
+  });
+  schedules = autoPj.schedules;
+  const autoPjAssignments = autoPj.assignments;
 
   // Relatório de almoço (somente leitura — não altera CLT nem PJ)
   const lunchReport = buildLunchCoverageReport({
