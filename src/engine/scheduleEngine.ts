@@ -22,9 +22,23 @@ import {
   getDayOfWeek,
   getDaysInMonth,
   getScheduleDays,
+  getScheduleStartDay,
   getSundayWeekIndexInMonth,
   parseTimeToMinutes,
 } from '../utils/time';
+
+/** Semana domingo→sábado que contém o 1º dia da escala do mês (ex. 16/dez). */
+export function isFirstScheduleWeek(
+  year: number,
+  monthIndex: number,
+  day: number
+): boolean {
+  const start = getScheduleStartDay(year, monthIndex);
+  return (
+    getSundayWeekIndexInMonth(year, monthIndex, day) ===
+    getSundayWeekIndexInMonth(year, monthIndex, start)
+  );
+}
 
 export function getWorkedMinutes(shift: ShiftWindow | null): number {
   if (!shift) return 0;
@@ -909,7 +923,8 @@ function autoAllocateFlexiblePjs(params: {
       if (
         isFiveByTwoMode(mode) &&
         dayOfWeek !== 0 &&
-        !pharmacistWorksEveryOpenDay(s.employee, cargos)
+        !pharmacistWorksEveryOpenDay(s.employee, cargos) &&
+        !isFirstScheduleWeek(year, monthIndex, day)
       ) {
         const rotating = getRotatingSecondRestDay(s.employee, weekIndex, mode);
         if (dayOfWeek === rotating) return false;
@@ -948,6 +963,7 @@ function autoAllocateFlexiblePjs(params: {
     }
     if (pharmacistWorksEveryOpenDay(s.employee, cargos)) continue;
     if (!isFiveByTwoMode(mode) || dayOfWeek === 0) continue;
+    if (isFirstScheduleWeek(year, monthIndex, day)) continue;
     const rotating = getRotatingSecondRestDay(s.employee, weekIndex, mode);
     if (dayOfWeek === rotating) {
       next[i] = {
@@ -1502,6 +1518,9 @@ export function analyzeDay(params: {
           if (second === 6) {
             // Folga sáb+dom (sem pool de plantão): sábado também é folga
             isOff = dayOfWeek === 6;
+          } else if (isFirstScheduleWeek(year, monthIndex, day)) {
+            // Interativa: na 1ª semana da escala ninguém usa a 2ª folga
+            isOff = false;
           } else {
             // Domingo fechado + 1 folga rotativa Seg–Sex
             isOff = dayOfWeek === second;
