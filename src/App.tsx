@@ -174,8 +174,15 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     if (st.id === FOURMED_STORE.id || st.id.startsWith('fourmed-')) {
       return {
         ...st,
-        saturdayOpenTime: st.saturdayOpenTime ?? '08:00',
-        saturdayCloseTime: st.saturdayCloseTime ?? '12:00',
+        saturdayOpenTime: st.saturdayOpenTime ?? FOURMED_STORE.saturdayOpenTime,
+        saturdayCloseTime:
+          st.saturdayCloseTime ?? FOURMED_STORE.saturdayCloseTime,
+        saturdayMinPeople:
+          st.saturdayMinPeople ?? FOURMED_STORE.saturdayMinPeople,
+        saturdayRotationEmployeeIds:
+          st.saturdayRotationEmployeeIds?.length
+            ? st.saturdayRotationEmployeeIds
+            : FOURMED_STORE.saturdayRotationEmployeeIds,
         closedWeekdays: st.closedWeekdays ?? [0],
       };
     }
@@ -231,6 +238,12 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     // Turno cadastrado prevalece; não sobrescrever com texto de disponibilidade
     const turno = e.turno ?? inferredTurno;
 
+    // FourMed: CLT folga sáb+dom ([0,6] fixa). PJ flexível / farma: [0,0].
+    const fourMedWeekendRest =
+      isFourMedWorkspace &&
+      !(e.contractType === 'PJ' && e.pjNoFixedSchedule) &&
+      !isFarmaceuticoEmployee(e, cargos);
+
     const next: typeof e = {
       ...e,
       // Nunca altera cargo/setor/nome
@@ -239,10 +252,13 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       storeId: e.storeId || store.id,
       cargoId: e.cargoId,
       setorId: e.setorId,
-      restDays5x2: normalizeRestDays5x2(e.restDays5x2),
-      // FourMed [0,6]: mantém folga sáb+dom fixa. Farmácia: rotativa Seg–Sex.
-      restMode:
-        e.restDays5x2?.[1] === 6 || e.restDays5x2?.[0] === 6
+      restDays5x2: fourMedWeekendRest
+        ? ([0, 6] as [number, number])
+        : normalizeRestDays5x2(e.restDays5x2),
+      // FourMed [0,6]: folga sáb+dom fixa. Farmácia: rotativa Seg–Sex.
+      restMode: fourMedWeekendRest
+        ? 'fixa'
+        : e.restDays5x2?.[1] === 6 || e.restDays5x2?.[0] === 6
           ? 'fixa'
           : e.restMode === 'fixa'
             ? 'fixa'
