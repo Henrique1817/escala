@@ -16,6 +16,7 @@ import {
   WEEKDAY_NAMES,
   formatCurrencyBRL,
   formatMinutesToDuration,
+  formatShiftParts,
 } from '../utils/time';
 
 interface TeamDirectoryViewProps {
@@ -29,6 +30,53 @@ interface TeamDirectoryViewProps {
   onDeleteAllEmployees: () => void;
   onAddEmployee: () => void;
   onOpenSetorCargoModal: () => void;
+}
+
+function turnoLabel(emp: Employee): string {
+  if (emp.turno === 'tarde') return 'Tarde';
+  if (emp.turno === 'intermediario') return 'Intermediário';
+  if (emp.turno === 'manha') return 'Manhã';
+  return `Cód. ${emp.shiftCode}`;
+}
+
+function ShiftBreakdown({
+  shift,
+  accent = 'slate',
+}: {
+  shift: {
+    start?: string;
+    lunchStart?: string;
+    lunchEnd?: string;
+    end?: string;
+  } | null;
+  accent?: 'slate' | 'emerald';
+}) {
+  const parts = formatShiftParts(shift);
+  if (!parts) {
+    return <span className="text-slate-400">—</span>;
+  }
+  const value =
+    accent === 'emerald' ? 'text-emerald-800' : 'text-slate-800';
+  const muted =
+    accent === 'emerald' ? 'text-emerald-700/80' : 'text-slate-500';
+
+  return (
+    <div className="space-y-0.5 min-w-[9.5rem]" title={parts.full}>
+      <div className={`font-mono text-[11px] font-semibold ${value}`}>
+        <span className={muted}>E</span> {parts.entrada}
+      </div>
+      {parts.almoco ? (
+        <div className={`font-mono text-[11px] font-semibold ${value}`}>
+          <span className={muted}>A</span> {parts.almoco}
+        </div>
+      ) : (
+        <div className={`text-[10px] ${muted}`}>Sem almoço</div>
+      )}
+      <div className={`font-mono text-[11px] font-semibold ${value}`}>
+        <span className={muted}>S</span> {parts.saida}
+      </div>
+    </div>
+  );
 }
 
 export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
@@ -55,16 +103,21 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-      <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-900">
             Equipe, Salários e Conversão 6x1 → 5x2
           </h2>
           <p className="text-xs text-slate-500">
-            {filtered.length} colaboradores · Custo mensal total (com encargos CLT):{' '}
+            {filtered.length} colaboradores · Custo mensal total (com encargos
+            CLT):{' '}
             <strong className="text-slate-900">
               {formatCurrencyBRL(totalCost)}
             </strong>
+          </p>
+          <p className="text-[11px] text-slate-400 mt-1">
+            E = entrada · A = almoço · S = saída — horários convertidos são
+            respeitados na escala e na distribuição de almoços.
           </p>
         </div>
 
@@ -95,16 +148,116 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse">
+      {/* Mobile cards */}
+      <div className="md:hidden divide-y divide-slate-100">
+        {filtered.length === 0 ? (
+          <div className="px-4 py-10 text-center text-xs text-slate-400">
+            Nenhum funcionário cadastrado.
+          </div>
+        ) : (
+          filtered.map((emp) => {
+            const cargo = cargos.find((c) => c.id === emp.cargoId);
+            const setor = setores.find((s) => s.id === emp.setorId);
+            const isPJ = emp.contractType === 'PJ';
+            const converted5x2 = convert6x1To5x2Shift(emp, store);
+            return (
+              <div key={emp.id} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900">{emp.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {turnoLabel(emp)}
+                      {emp.turno ? ` · #${emp.shiftCode}` : ''}
+                      {' · '}
+                      {cargo?.name ?? 'Sem cargo'}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      isPJ
+                        ? 'bg-purple-100 text-purple-700'
+                        : 'bg-blue-50 text-blue-700 border border-blue-200'
+                    }`}
+                  >
+                    {isPJ ? 'PJ' : 'CLT'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <div className="text-[10px] uppercase font-bold text-slate-400 mb-1">
+                      6x1
+                    </div>
+                    {isPJ && emp.pjNoFixedSchedule ? (
+                      <span className="text-purple-700 text-[11px]">
+                        Sem horário fixo
+                      </span>
+                    ) : (
+                      <ShiftBreakdown shift={emp.current6x1} />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase font-bold text-emerald-600 mb-1">
+                      5x2
+                    </div>
+                    {isPJ && emp.pjNoFixedSchedule ? (
+                      <span className="text-[11px] text-purple-600">
+                        {emp.pjAvailability ?? 'Flexível / sob demanda'}
+                      </span>
+                    ) : (
+                      <ShiftBreakdown shift={converted5x2} accent="emerald" />
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">
+                    {formatCurrencyBRL(emp.salary)}
+                  </span>
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => onEditEmployee(emp)}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 border border-slate-200"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      onClick={() => onDeleteEmployee(emp.id)}
+                      className="p-1.5 rounded-lg text-slate-400 border border-slate-200"
+                      title="Excluir"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {setor?.name ?? 'Sem setor'}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop table */}
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full min-w-[1100px] text-left border-collapse">
           <thead>
             <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <th className="px-6 py-3">Colaborador</th>
               <th className="px-4 py-3">Setor / Cargo</th>
               <th className="px-4 py-3">Regime</th>
               <th className="px-4 py-3">Salário / Custo</th>
-              <th className="px-4 py-3">Horário Atual (6x1)</th>
-              <th className="px-4 py-3">Convertido (5x2)</th>
+              <th className="px-4 py-3">
+                Horário 6x1
+                <span className="block font-medium normal-case tracking-normal text-slate-400">
+                  E · A · S
+                </span>
+              </th>
+              <th className="px-4 py-3">
+                Convertido 5x2
+                <span className="block font-medium normal-case tracking-normal text-emerald-600/80">
+                  E · A · S (respeitado na escala)
+                </span>
+              </th>
               <th className="px-6 py-3 text-right">Ações</th>
             </tr>
           </thead>
@@ -136,20 +289,12 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                     <td className="px-6 py-3.5">
                       <div className="font-bold text-slate-900">{emp.name}</div>
                       <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
-                        <span>
-                          {emp.turno === 'tarde'
-                            ? 'Tarde'
-                            : emp.turno === 'intermediario'
-                              ? 'Intermediário'
-                              : emp.turno === 'manha'
-                                ? 'Manhã'
-                                : `Cód. ${emp.shiftCode}`}
-                        </span>
+                        <span>{turnoLabel(emp)}</span>
                         {emp.turno && (
-                          <span className="text-slate-300">·</span>
-                        )}
-                        {emp.turno && (
-                          <span>#{emp.shiftCode}</span>
+                          <>
+                            <span className="text-slate-300">·</span>
+                            <span>#{emp.shiftCode}</span>
+                          </>
                         )}
                       </div>
                     </td>
@@ -158,7 +303,9 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                       <div className="flex items-center gap-2">
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: cargo?.color ?? '#94a3b8' }}
+                          style={{
+                            backgroundColor: cargo?.color ?? '#94a3b8',
+                          }}
                         />
                         <span className="font-semibold text-slate-800">
                           {cargo?.name ?? 'Sem cargo'}
@@ -190,29 +337,32 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                         {isPJ
                           ? 'Sem encargos CLT'
                           : emp.cltChargesPct > 0
-                          ? `Custo: ${formatCurrencyBRL(totalEmpCost)} (+${emp.cltChargesPct}%)`
-                          : 'Sem encargos aplicados'}
+                            ? `Custo: ${formatCurrencyBRL(totalEmpCost)} (+${emp.cltChargesPct}%)`
+                            : 'Sem encargos aplicados'}
                       </div>
                     </td>
 
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-3.5 align-top">
                       {isPJ && emp.pjNoFixedSchedule ? (
                         <span className="text-purple-700 font-medium">
                           Sem horário fixo
                         </span>
                       ) : (
                         <div>
-                          <div className="font-mono font-semibold text-slate-700">
-                            {emp.current6x1.start}–{emp.current6x1.end}
-                          </div>
+                          <ShiftBreakdown shift={emp.current6x1} />
                           {emp.current6x1.saturday && (
-                            <div className="font-mono text-[11px] text-amber-700">
-                              Sáb {emp.current6x1.saturday.start}–{emp.current6x1.saturday.end}
+                            <div className="font-mono text-[10px] text-amber-700 mt-1">
+                              Sáb {emp.current6x1.saturday.start}–
+                              {emp.current6x1.saturday.end}
                             </div>
                           )}
-                          <div className="text-[11px] text-slate-400">
-                            {emp.restMode === 'fixa' ? 'Fixa: ' : 'Rotativa (Sem.1: '}
-                            {WEEKDAY_NAMES[emp.current6x1.restDayOfWeek].slice(0, 3)}
+                          <div className="text-[10px] text-slate-400 mt-1">
+                            {emp.restMode === 'fixa'
+                              ? 'Fixa: '
+                              : 'Rotativa (Sem.1: '}
+                            {WEEKDAY_NAMES[
+                              emp.current6x1.restDayOfWeek
+                            ].slice(0, 3)}
                             {emp.restMode === 'fixa' ? '' : ')'} ·{' '}
                             {formatMinutesToDuration(
                               Math.round(emp.current6x1.weeklyHours * 60)
@@ -222,25 +372,37 @@ export const TeamDirectoryView: React.FC<TeamDirectoryViewProps> = ({
                       )}
                     </td>
 
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-3.5 align-top">
                       {isPJ && emp.pjNoFixedSchedule ? (
-                        <span className="text-[11px] text-purple-600 bg-purple-50 px-2 py-1 rounded-lg border border-purple-200">
-                          Alocação flexível / sob demanda
-                        </span>
+                        <div className="space-y-1">
+                          <span className="text-[11px] text-purple-600 bg-purple-50 px-2 py-1 rounded-lg border border-purple-200 inline-block">
+                            Alocação flexível / sob demanda
+                          </span>
+                          {emp.pjAvailability && (
+                            <div className="text-[10px] text-purple-700/80">
+                              {emp.pjAvailability}
+                            </div>
+                          )}
+                        </div>
                       ) : (
                         <div>
-                          <div className="font-mono font-bold text-emerald-700 flex items-center gap-1">
-                            <ArrowRight className="w-3 h-3 text-emerald-500" />
-                            {converted5x2.start}–{converted5x2.end}
+                          <div className="flex items-start gap-1">
+                            <ArrowRight className="w-3 h-3 text-emerald-500 mt-0.5 shrink-0" />
+                            <ShiftBreakdown
+                              shift={converted5x2}
+                              accent="emerald"
+                            />
                           </div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="text-[10px] text-slate-400 mt-1 pl-4">
                             Dom +{' '}
                             {WEEKDAY_NAMES[
                               emp.restDays5x2.find((d) => d !== 0) ??
                                 emp.restDays5x2[1] ??
                                 2
                             ].slice(0, 3)}
-                            {emp.restMode === 'fixa' ? ' (fixa)' : ' (rot.)'}
+                            {emp.restMode === 'fixa'
+                              ? ' (fixa)'
+                              : ' (rot.)'}
                           </div>
                         </div>
                       )}

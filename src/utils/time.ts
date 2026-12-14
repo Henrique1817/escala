@@ -17,6 +17,41 @@ export function formatMinutesToDuration(minutes: number): string {
   return `${h}h${String(m).padStart(2, '0')}`;
 }
 
+/** Entrada · almoço · saída para exibição (respeita o horário cadastrado). */
+export function formatShiftParts(shift: {
+  start?: string;
+  lunchStart?: string;
+  lunchEnd?: string;
+  end?: string;
+} | null | undefined): {
+  entrada: string;
+  almoco: string | null;
+  saida: string;
+  short: string;
+  full: string;
+} | null {
+  if (!shift?.start || !shift?.end) return null;
+  const hasLunch = Boolean(
+    shift.lunchStart &&
+      shift.lunchEnd &&
+      parseTimeToMinutes(shift.lunchEnd) > parseTimeToMinutes(shift.lunchStart)
+  );
+  const almoco = hasLunch
+    ? `${shift.lunchStart}–${shift.lunchEnd}`
+    : null;
+  return {
+    entrada: shift.start,
+    almoco,
+    saida: shift.end,
+    short: almoco
+      ? `${shift.start} · ${almoco} · ${shift.end}`
+      : `${shift.start}–${shift.end}`,
+    full: almoco
+      ? `Entrada ${shift.start} · Almoço ${almoco} · Saída ${shift.end}`
+      : `Entrada ${shift.start} · Saída ${shift.end}`,
+  };
+}
+
 export function formatMinutesToColonDuration(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = Math.round(minutes % 60);

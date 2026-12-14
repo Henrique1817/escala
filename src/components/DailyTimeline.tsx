@@ -24,6 +24,7 @@ import {
   WEEKDAY_NAMES,
   formatMinutesToDuration,
   formatMinutesToTime,
+  formatShiftParts,
   parseTimeToMinutes,
 } from '../utils/time';
 import { getWorkedMinutes } from '../engine/scheduleEngine';
@@ -81,6 +82,24 @@ function pct(min: number): number {
   return ((clamped - START_MIN) / SPAN_MIN) * 100;
 }
 
+/** True se a pessoa está de fato trabalhando em algum minuto do intervalo. */
+function isWorkingDuringInterval(
+  shift: ShiftWindow,
+  fromMin: number,
+  toMin: number
+): boolean {
+  const start = parseTimeToMinutes(shift.start);
+  const end = parseTimeToMinutes(shift.end);
+  const lStart = shift.lunchStart ? parseTimeToMinutes(shift.lunchStart) : -1;
+  const lEnd = shift.lunchEnd ? parseTimeToMinutes(shift.lunchEnd) : -1;
+  for (let m = fromMin; m < toMin; m += 10) {
+    if (m < start || m >= end) continue;
+    if (lEnd > lStart && m >= lStart && m < lEnd) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Texto curto de onde o PJ está cobrindo (cargo ou almoço de alguém). */
 function describePjCover(
   row: DayEmployeeSchedule,
@@ -95,8 +114,6 @@ function describePjCover(
   if (row.employee.contractType !== 'PJ' || !row.shift || row.isOff) {
     return null;
   }
-  const sMin = parseTimeToMinutes(row.shift.start);
-  const eMin = parseTimeToMinutes(row.shift.end);
   const covered: string[] = [];
   for (const other of all) {
     if (other.employee.id === row.employee.id) continue;
@@ -104,10 +121,14 @@ function describePjCover(
     if (other.cargo.id !== row.cargo.id) continue;
     const ls = parseTimeToMinutes(other.shift.lunchStart);
     const le = parseTimeToMinutes(other.shift.lunchEnd);
-    if (sMin < le && eMin > ls) covered.push(other.employee.name);
+    if (le <= ls) continue;
+    // Só conta se este PJ está trabalhando durante o almoço do outro
+    if (isWorkingDuringInterval(row.shift, ls, le)) {
+      covered.push(other.employee.name);
+    }
   }
   if (covered.length === 0) return null;
-  return `Cobre almoço: ${covered.join(', ')}`;
+  return `Cobre almoço de ${covered.join(', ')}`;
 }
 
 function snap15(min: number): number {
@@ -180,8 +201,14 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
     .filter((s) => s.employee.contractType === 'PJ')
     .slice()
     .sort((a, b) => {
-      const byCargo = a.cargo.name.localeCompare(b.cargo.name, 'pt-BR');
-      if (byCargo !== 0) return byCargo;
+      // Manhã/abertura antes de tarde/fechamento
+      const aStart = a.shift
+        ? parseTimeToMinutes(a.shift.start)
+        : Number.MAX_SAFE_INTEGER;
+      const bStart = b.shift
+        ? parseTimeToMinutes(b.shift.start)
+        : Number.MAX_SAFE_INTEGER;
+      if (aStart !== bStart) return aStart - bStart;
       return a.employee.name.localeCompare(b.employee.name, 'pt-BR');
     });
   if (pjRows.length > 0) {
@@ -521,7 +548,7 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
       )}
 
       {/* Role Groups Timeline */}
-      <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 select-none">
+      <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 select-none overflow-x-auto">
         {timelineSections.map((section) => {
           const rows = section.rows;
           const workingCount = rows.filter(
@@ -534,13 +561,13 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
           return (
             <div
               key={section.key}
-              className={`p-4 ${
+              className={`p-3 sm:p-4 min-w-[720px] ${
                 section.isPjSection ? 'bg-purple-50/40' : ''
               }`}
             >
               {/* Role Header + Gap Bar */}
               <div className="flex items-center gap-3 mb-2.5">
-                <div className="w-52 shrink-0 flex items-center gap-2">
+                <div className="w-44 sm:w-56 lg:w-64 shrink-0 flex items-center gap-2">
                   <span
                     className="w-1 h-4 rounded-full"
                     style={{ backgroundColor: section.color }}
@@ -604,14 +631,21 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                       ? getWorkedMinutes(activeShift)
                       : row.workedMinutes;
 
+                    const shiftParts = formatShiftParts(activeShift);
+                    const cover = describePjCover(
+                      row,
+                      analysis.schedules,
+                      cargos
+                    );
+
                     return (
                       <div
                         key={emp.id}
-                        className="flex items-center gap-3 group min-h-[28px]"
+                        className="flex items-start sm:items-center gap-2 sm:gap-3 group min-h-[36px]"
                       >
                         {/* Employee Label */}
-                        <div className="w-52 shrink-0 flex items-center justify-between gap-1.5 pr-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="w-44 sm:w-56 lg:w-64 shrink-0 pr-1">
+                          <div className="flex items-center gap-1 min-w-0">
                             <span className="text-[11px] text-slate-400 w-3 text-right shrink-0">
                               {!row.isOff && !row.isPjFlexible
                                 ? emp.shiftCode
@@ -636,49 +670,59 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                                 {emp.isSimulatedHire ? 'Novo 5x2' : mode}
                               </span>
                             )}
-                            {(() => {
-                              const cover = describePjCover(
-                                row,
-                                analysis.schedules,
-                                cargos
-                              );
-                              if (!cover) return null;
-                              return (
+                            {!emp.isSimulatedHire && (
+                              <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity ml-auto shrink-0">
+                                {!row.isOff && activeShift && (
+                                  <button
+                                    onClick={() =>
+                                      onToggleDayOff(emp.id, analysis.day)
+                                    }
+                                    className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-amber-600"
+                                    title="Dar folga neste dia"
+                                  >
+                                    <UserMinus className="w-3 h-3" />
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => onEditEmployee(emp)}
+                                  className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700"
+                                  title="Editar funcionário"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                          {shiftParts && !row.isOff && (
+                            <div
+                              className="pl-4 text-[10px] font-mono text-slate-500 leading-tight truncate"
+                              title={shiftParts.full}
+                            >
+                              E {shiftParts.entrada}
+                              {shiftParts.almoco
+                                ? ` · A ${shiftParts.almoco}`
+                                : ''}
+                              {` · S ${shiftParts.saida}`}
+                            </div>
+                          )}
+                          {(cover || section.isPjSection) && (
+                            <div className="pl-4 flex flex-wrap gap-1 mt-0.5">
+                              {cover && (
                                 <span
-                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 shrink-0 max-w-[9rem] truncate"
+                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200"
                                   title={cover}
                                 >
                                   {cover}
                                 </span>
-                              );
-                            })()}
-                            {section.isPjSection && (
-                              <span className="text-[9px] text-slate-400 shrink-0 truncate max-w-[4.5rem]" title={row.cargo.name}>
-                                {row.cargo.name}
-                              </span>
-                            )}
-                          </div>
-
-                          {!emp.isSimulatedHire && (
-                            <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
-                              {!row.isOff && activeShift && (
-                                <button
-                                  onClick={() =>
-                                    onToggleDayOff(emp.id, analysis.day)
-                                  }
-                                  className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-amber-600"
-                                  title="Dar folga neste dia"
-                                >
-                                  <UserMinus className="w-3 h-3" />
-                                </button>
                               )}
-                              <button
-                                onClick={() => onEditEmployee(emp)}
-                                className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700"
-                                title="Editar funcionário"
-                              >
-                                <Pencil className="w-3 h-3" />
-                              </button>
+                              {section.isPjSection && (
+                                <span
+                                  className="text-[9px] text-slate-400"
+                                  title={row.cargo.name}
+                                >
+                                  {row.cargo.name}
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
@@ -844,16 +888,24 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
 
                                     {hasLunch && (
                                       <>
-                                        {/* Dashed lunch line */}
+                                        {/* Lunch window label */}
                                         <div
                                           style={{
                                             left: `${pct(lStart)}%`,
-                                            width: `${
+                                            width: `${Math.max(
+                                              3,
                                               pct(lEnd) - pct(lStart)
-                                            }%`,
+                                            )}%`,
                                           }}
-                                          className="absolute top-3 border-t border-dashed border-slate-400 pointer-events-none"
-                                        />
+                                          className="absolute top-0 h-6 flex flex-col items-center justify-center pointer-events-none z-10"
+                                          title={`Almoço ${activeShift.lunchStart}–${activeShift.lunchEnd}`}
+                                        >
+                                          <div className="w-full border-t border-dashed border-amber-500/80" />
+                                          <span className="text-[8px] sm:text-[9px] font-bold text-amber-700 bg-white/90 px-0.5 rounded whitespace-nowrap leading-none -mt-0.5">
+                                            A {activeShift.lunchStart}–
+                                            {activeShift.lunchEnd}
+                                          </span>
+                                        </div>
                                         {/* Block 2 (draggable) */}
                                         <div
                                           onPointerDown={(e) =>
@@ -906,38 +958,20 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                                       </>
                                     )}
 
-                                    {/* Duration + cover hint */}
-                                    {(() => {
-                                      const coverHint = isPJ
-                                        ? describePjCover(
-                                            row,
-                                            analysis.schedules,
-                                            cargos
-                                          )
-                                        : null;
-                                      return (
-                                        <span
-                                          style={{
-                                            left: `${pct(eMin) + 0.8}%`,
-                                          }}
-                                          className="absolute top-1 text-[10px] font-medium text-slate-500 whitespace-nowrap pointer-events-none"
-                                        >
-                                          {formatMinutesToDuration(
-                                            activeWorkedMin
-                                          )}
-                                          {row.isOvertime && (
-                                            <span className="ml-1 text-amber-600 font-bold">
-                                              HE
-                                            </span>
-                                          )}
-                                          {coverHint && (
-                                            <span className="ml-1 text-sky-700 font-semibold">
-                                              · {coverHint}
-                                            </span>
-                                          )}
+                                    {/* Duration */}
+                                    <span
+                                      style={{
+                                        left: `${pct(eMin) + 0.8}%`,
+                                      }}
+                                      className="absolute top-1 text-[10px] font-medium text-slate-500 whitespace-nowrap pointer-events-none"
+                                    >
+                                      {formatMinutesToDuration(activeWorkedMin)}
+                                      {row.isOvertime && (
+                                        <span className="ml-1 text-amber-600 font-bold">
+                                          HE
                                         </span>
-                                      );
-                                    })()}
+                                      )}
+                                    </span>
                                   </>
                                 );
                               })()}

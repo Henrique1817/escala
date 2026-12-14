@@ -627,11 +627,12 @@ function snapToStep(min: number, step = 15): number {
 }
 
 function pjPrefersMorning(emp: Employee): boolean {
-  if (emp.turno === 'manha') return true;
-  if (emp.turno === 'tarde') return false;
-  const hint = `${emp.pjAvailability ?? ''} ${emp.name}`.toLowerCase();
+  // Disponibilidade cadastrada manda no horário maleável
+  const hint = (emp.pjAvailability ?? '').toLowerCase();
   if (/tarde|fechamento|noite/.test(hint)) return false;
   if (/manh|abertura|open/.test(hint)) return true;
+  if (emp.turno === 'tarde') return false;
+  if (emp.turno === 'manha' || emp.turno === 'intermediario') return true;
   return true;
 }
 

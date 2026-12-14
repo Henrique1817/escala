@@ -143,7 +143,13 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
         : startMin < mid - 60
           ? 'manha'
           : 'tarde';
-    const turno = e.turno ?? inferredTurno;
+    let turno = e.turno ?? inferredTurno;
+    // PJ flexível: disponibilidade cadastrada define o turno (abertura/fechamento)
+    if (e.contractType === 'PJ' && e.pjNoFixedSchedule) {
+      const hint = (e.pjAvailability ?? '').toLowerCase();
+      if (/tarde|fechamento|noite/.test(hint)) turno = 'tarde';
+      else if (/manh|abertura|open/.test(hint)) turno = 'manha';
+    }
 
     const next: typeof e = {
       ...e,
@@ -1017,7 +1023,7 @@ export default function App() {
         }
       />
 
-      <main className="flex-1 px-4 lg:px-6 py-5 space-y-5 max-w-[1600px] w-full mx-auto">
+      <main className="flex-1 px-3 sm:px-4 lg:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5 max-w-[1800px] w-full mx-auto overflow-x-hidden">
         {optimizationBanner && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-2.5 rounded-xl flex items-center justify-between gap-3 text-xs font-medium">
             <span>{optimizationBanner}</span>
