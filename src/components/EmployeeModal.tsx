@@ -395,6 +395,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   setShiftCode(
                     next === 'manha' ? '1' : next === 'intermediario' ? '3' : '2'
                   );
+                  // Alinha texto de disponibilidade PJ ao turno escolhido
+                  if (contractType === 'PJ') {
+                    setPjAvailability(
+                      next === 'tarde'
+                        ? 'Flexível · Prioridade Tarde/Fechamento'
+                        : next === 'intermediario'
+                          ? 'Flexível · Prioridade Intermediário'
+                          : 'Flexível · Prioridade Abertura/Manhã'
+                    );
+                  }
                   const dailyMin = dailyWorkMinutesForMode(scheduleMode);
                   const shift = buildBandShift(
                     bandFromTurno(next),

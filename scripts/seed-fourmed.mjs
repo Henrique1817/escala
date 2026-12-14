@@ -111,16 +111,22 @@ const setores = setorDefs.map(([key, name, color, description]) => ({
   description,
 }));
 
-const cargos = setores.map((s) => ({
-  id: s.id.replace('-setor-', '-cargo-'),
-  setorId: s.id,
-  name: `Colaborador · ${s.name}`,
-  color: s.color,
-  requiredWhileOpen: !s.id.endsWith('-geral'),
-  minPerHour: s.id.endsWith('-geral') ? 0 : 1,
-  requiredDailyMin: s.id.endsWith('-geral') ? 0 : 1,
-  alertLunchWithoutCover: false,
-}));
+const cargos = setores.map((s) => {
+  const isGeral = s.id.endsWith('-geral');
+  const isCompras = s.id.endsWith('-compras');
+  return {
+    id: s.id.replace('-setor-', '-cargo-'),
+    setorId: s.id,
+    name: `Colaborador · ${s.name}`,
+    color: s.color,
+    requiredWhileOpen: !isGeral,
+    minPerHour: isGeral ? 0 : 1,
+    requiredDailyMin: isGeral ? 0 : 1,
+    alertLunchWithoutCover: false,
+    requiredFrom: isGeral ? undefined : isCompras ? '09:00' : '08:00',
+    requiredUntil: isGeral ? undefined : isCompras ? '19:00' : '18:00',
+  };
+});
 
 const EMPS = [
   ['abner', 'Abner Rodrigues', 'logistica', 'A', 'A'],

@@ -288,6 +288,28 @@ export function getRequiredDailyMin(cargo: Cargo): number {
   return ESSENTIAL_DAILY_NAME_RE.test(cargo.name) ? 1 : 0;
 }
 
+/** Cargo exigido neste minuto? (respeita requiredFrom/Until do cargo). */
+export function isCargoRequiredAtMinute(
+  cargo: Cargo,
+  minute: number,
+  openMin: number,
+  closeMin: number
+): boolean {
+  const needsCover =
+    cargo.requiredWhileOpen ||
+    getRequiredDailyMin(cargo) > 0 ||
+    cargo.minPerHour > 0;
+  if (!needsCover) return false;
+  const from = cargo.requiredFrom
+    ? parseTimeToMinutes(cargo.requiredFrom)
+    : openMin;
+  const until = cargo.requiredUntil
+    ? parseTimeToMinutes(cargo.requiredUntil)
+    : closeMin;
+  if (!(until > from)) return false;
+  return minute >= from && minute < until;
+}
+
 export function isStoreClosedOnWeekday(
   dayOfWeek: number,
   store: StoreConfig
@@ -675,12 +697,13 @@ function snapToStep(min: number, step = 15): number {
 }
 
 function pjPrefersMorning(emp: Employee): boolean {
-  // Disponibilidade cadastrada manda no horário maleável
+  // Turno cadastrado manda (usuário altera no formulário)
+  if (emp.turno === 'tarde') return false;
+  if (emp.turno === 'manha' || emp.turno === 'intermediario') return true;
+  // Fallback: texto de disponibilidade
   const hint = (emp.pjAvailability ?? '').toLowerCase();
   if (/tarde|fechamento|noite/.test(hint)) return false;
   if (/manh|abertura|open/.test(hint)) return true;
-  if (emp.turno === 'tarde') return false;
-  if (emp.turno === 'manha' || emp.turno === 'intermediario') return true;
   return true;
 }
 
@@ -1566,9 +1589,8 @@ export function analyzeDay(params: {
   cargos.forEach((c) => {
     if (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) {
       criticalGapsMap[c.id] = [];
-      // Todo cargo obrigatório alerta almoço descoberto (não só farmacêutico)
-      lunchAloneMap[c.id] = [];
-    } else if (c.alertLunchWithoutCover) {
+    }
+    if (c.alertLunchWithoutCover) {
       lunchAloneMap[c.id] = [];
     }
   });
@@ -1602,30 +1624,40 @@ export function analyzeDay(params: {
     }
 
     if (totalAtM > peakPeople) peakPeople = totalAtM;
-    if (totalAtM < minPeopleToday) {
+
+    // Mínimo geral só cobra cargos ativos neste minuto (ex.: 18h–19h só Compras → 1)
+    const activeRequiredCount = cargos.filter((c) =>
+      isCargoRequiredAtMinute(c, m, openMin, closeMin)
+    ).length;
+    const minAtMinute =
+      activeRequiredCount > 0
+        ? Math.min(minPeopleToday, Math.max(1, activeRequiredCount))
+        : 0;
+    if (minAtMinute > 0 && totalAtM < minAtMinute) {
       belowMinMinutes.push(m);
     }
 
     if (!saturdayPlantao) {
       for (const c of cargos) {
-        const need =
-          c.requiredWhileOpen || getRequiredDailyMin(c) > 0
-            ? Math.max(1, c.minPerHour || 1, getRequiredDailyMin(c))
-            : 0;
-        if (need <= 0) continue;
+        if (!isCargoRequiredAtMinute(c, m, openMin, closeMin)) continue;
+        const need = Math.max(
+          1,
+          c.minPerHour || 1,
+          c.requiredWhileOpen ? 1 : 0,
+          getRequiredDailyMin(c) > 0 ? 1 : 0
+        );
         const count = byCargoAtM[c.id] || 0;
         if (count < need) {
-          // Almoço descoberto → alerta de almoço; demais buracos → crítico
           const someoneAtLunch = schedules.some((s) => {
             if (!countsForCargo(s, c.id, cargos) || s.isOff || !s.shift)
               return false;
             return isAtLunchAtMinute(s.shift, m);
           });
 
-          if (someoneAtLunch) {
+          if (someoneAtLunch && c.alertLunchWithoutCover) {
             if (!lunchAloneMap[c.id]) lunchAloneMap[c.id] = [];
             lunchAloneMap[c.id].push(m);
-          } else if (criticalGapsMap[c.id]) {
+          } else if (!someoneAtLunch && criticalGapsMap[c.id]) {
             criticalGapsMap[c.id].push(m);
           }
         }

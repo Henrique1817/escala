@@ -71,6 +71,13 @@ export interface Cargo {
   requiredDailyMin?: number;
   /** Se true, alerta quando o único profissional sai para almoço */
   alertLunchWithoutCover?: boolean;
+  /**
+   * Janela em que este cargo é exigido (HH:MM).
+   * Omitido = horário efetivo da loja no dia.
+   * Ex.: Compras FourMed 09:00–19:00; demais setores 08:00–18:00.
+   */
+  requiredFrom?: string;
+  requiredUntil?: string;
 }
 
 export interface ShiftWindow {

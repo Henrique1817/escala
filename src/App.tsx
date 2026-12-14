@@ -21,6 +21,7 @@ import {
   INITIAL_SETORES,
   INITIAL_STORE,
 } from './data/initialData';
+import { FOURMED_CARGOS, FOURMED_STORE } from './data/fourMedData';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   getActiveStore,
@@ -158,28 +159,57 @@ function toAppSnapshot(
 
 function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
   // Cargos e lista de funcionários: só o que já está salvo — sem recriar demo/antigos
-  const cargos = snapshot.cargos;
   const baseStores =
     snapshot.stores?.length
       ? snapshot.stores
       : snapshot.store
         ? [snapshot.store]
         : [INITIAL_STORE];
-  const stores = baseStores.map((st) => ({
-    ...st,
-    openTime: st.openTime === '08:00' ? '07:50' : st.openTime,
-    saturdayOpenTime:
-      st.saturdayOpenTime === '09:00'
-        ? '08:00'
-        : (st.saturdayOpenTime ?? '08:00'),
-    saturdayCloseTime: st.saturdayCloseTime ?? '20:00',
-    closedWeekdays: st.closedWeekdays ?? [0],
-  }));
+  const isFourMedWorkspace = baseStores.some(
+    (st) => st.id === FOURMED_STORE.id || st.id.startsWith('fourmed-')
+  );
+
+  // Migração de horários Interativa — não aplicar na FourMed
+  const stores = baseStores.map((st) => {
+    if (st.id === FOURMED_STORE.id || st.id.startsWith('fourmed-')) {
+      return {
+        ...st,
+        saturdayOpenTime: st.saturdayOpenTime ?? '08:00',
+        saturdayCloseTime: st.saturdayCloseTime ?? '12:00',
+        closedWeekdays: st.closedWeekdays ?? [0],
+      };
+    }
+    return {
+      ...st,
+      openTime: st.openTime === '08:00' ? '07:50' : st.openTime,
+      saturdayOpenTime:
+        st.saturdayOpenTime === '09:00'
+          ? '08:00'
+          : (st.saturdayOpenTime ?? '08:00'),
+      saturdayCloseTime: st.saturdayCloseTime ?? '20:00',
+      closedWeekdays: st.closedWeekdays ?? [0],
+    };
+  });
   const activeStoreId =
     snapshot.activeStoreId && stores.some((x) => x.id === snapshot.activeStoreId)
       ? snapshot.activeStoreId
       : stores[0].id;
   const store = stores.find((x) => x.id === activeStoreId) ?? stores[0];
+
+  // FourMed: janelas por setor (Compras 09–19; demais 08–18)
+  const fourMedById = new Map(FOURMED_CARGOS.map((c) => [c.id, c]));
+  const cargos = isFourMedWorkspace
+    ? snapshot.cargos.map((c) => {
+        const ref = fourMedById.get(c.id);
+        if (!ref) return c;
+        return {
+          ...c,
+          requiredFrom: ref.requiredFrom ?? c.requiredFrom,
+          requiredUntil: ref.requiredUntil ?? c.requiredUntil,
+          alertLunchWithoutCover: ref.alertLunchWithoutCover ?? false,
+        };
+      })
+    : snapshot.cargos;
 
   const employees = snapshot.employees.map((e) => {
     const start = e.current6x1?.start ?? store.openTime;
@@ -198,13 +228,8 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
         : startMin < mid - 60
           ? 'manha'
           : 'tarde';
-    let turno = e.turno ?? inferredTurno;
-    // PJ flexível: disponibilidade cadastrada define o turno (abertura/fechamento)
-    if (e.contractType === 'PJ' && e.pjNoFixedSchedule) {
-      const hint = (e.pjAvailability ?? '').toLowerCase();
-      if (/tarde|fechamento|noite/.test(hint)) turno = 'tarde';
-      else if (/manh|abertura|open/.test(hint)) turno = 'manha';
-    }
+    // Turno cadastrado prevalece; não sobrescrever com texto de disponibilidade
+    const turno = e.turno ?? inferredTurno;
 
     const next: typeof e = {
       ...e,
@@ -931,13 +956,49 @@ export default function App() {
 
   const handleSaveEmployee = (emp: Employee) => {
     pushHistory();
-    const withStore: Employee = { ...emp, storeId: emp.storeId || store.id };
+    let withStore: Employee = { ...emp, storeId: emp.storeId || store.id };
+    // PJ: alinha disponibilidade ao turno para a alocação automática
+    if (withStore.contractType === 'PJ' && withStore.pjNoFixedSchedule) {
+      const avail =
+        withStore.turno === 'tarde'
+          ? 'Flexível · Prioridade Tarde/Fechamento'
+          : withStore.turno === 'intermediario'
+            ? 'Flexível · Prioridade Intermediário'
+            : 'Flexível · Prioridade Abertura/Manhã';
+      withStore = { ...withStore, pjAvailability: avail };
+    }
+    const prevEmp = employees.find((e) => e.id === withStore.id);
+    const turnoChanged = Boolean(prevEmp && prevEmp.turno !== withStore.turno);
     setEmployees((prev) => {
       const exists = prev.some((e) => e.id === withStore.id);
       return exists
         ? prev.map((e) => (e.id === withStore.id ? withStore : e))
         : [...prev, withStore];
     });
+    // Troca de turno em PJ flexível: limpa escalas auto para realocar manhã/tarde
+    if (
+      turnoChanged &&
+      withStore.contractType === 'PJ' &&
+      withStore.pjNoFixedSchedule
+    ) {
+      setOverrides((prev) => {
+        const byDay = prev[withStore.id];
+        if (!byDay) return prev;
+        const dayMap = { ...byDay };
+        let changed = false;
+        for (const dayKey of Object.keys(dayMap)) {
+          const ov = dayMap[Number(dayKey)];
+          if (!ov?.autoGenerated) continue;
+          changed = true;
+          delete dayMap[Number(dayKey)];
+        }
+        if (!changed) return prev;
+        const next = { ...prev };
+        if (Object.keys(dayMap).length === 0) delete next[withStore.id];
+        else next[withStore.id] = dayMap;
+        return next;
+      });
+    }
     setEmployeeModalOpen(false);
     setEditingEmployee(null);
   };

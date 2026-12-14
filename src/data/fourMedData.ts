@@ -143,16 +143,24 @@ export const FOURMED_SETORES: Setor[] = [
 ];
 
 /** Cargo placeholder por setor (substituir quando houver cargos reais). */
-export const FOURMED_CARGOS: Cargo[] = FOURMED_SETORES.map((s) => ({
-  id: s.id.replace('-setor-', '-cargo-'),
-  setorId: s.id,
-  name: `Colaborador · ${s.name}`,
-  color: s.color,
-  requiredWhileOpen: s.id !== `${P}-setor-geral`,
-  minPerHour: s.id === `${P}-setor-geral` ? 0 : 1,
-  requiredDailyMin: s.id === `${P}-setor-geral` ? 0 : 1,
-  alertLunchWithoutCover: false,
-}));
+export const FOURMED_CARGOS: Cargo[] = FOURMED_SETORES.map((s) => {
+  const isGeral = s.id === `${P}-setor-geral`;
+  const isCompras = s.id === `${P}-setor-compras`;
+  return {
+    id: s.id.replace('-setor-', '-cargo-'),
+    setorId: s.id,
+    name: `Colaborador · ${s.name}`,
+    color: s.color,
+    requiredWhileOpen: !isGeral,
+    minPerHour: isGeral ? 0 : 1,
+    requiredDailyMin: isGeral ? 0 : 1,
+    // Compras é setor solo — almoço sem cobertura não é alerta
+    alertLunchWithoutCover: false,
+    // Só Compras opera 09h–19h; demais setores 08h–18h
+    requiredFrom: isGeral ? undefined : isCompras ? '09:00' : '08:00',
+    requiredUntil: isGeral ? undefined : isCompras ? '19:00' : '18:00',
+  };
+});
 
 function cargoForSetor(setorKey: string): { setorId: string; cargoId: string } {
   const setorId = `${P}-setor-${setorKey}`;
