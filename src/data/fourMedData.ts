@@ -146,19 +146,21 @@ export const FOURMED_SETORES: Setor[] = [
 export const FOURMED_CARGOS: Cargo[] = FOURMED_SETORES.map((s) => {
   const isGeral = s.id === `${P}-setor-geral`;
   const isCompras = s.id === `${P}-setor-compras`;
+  const isAdmin = s.id === `${P}-setor-administrativo`;
+  // Compras e Administrativo podem ficar sem cobertura (sem alerta)
+  const optionalCover = isGeral || isCompras || isAdmin;
   return {
     id: s.id.replace('-setor-', '-cargo-'),
     setorId: s.id,
     name: `Colaborador · ${s.name}`,
     color: s.color,
-    requiredWhileOpen: !isGeral,
-    minPerHour: isGeral ? 0 : 1,
-    requiredDailyMin: isGeral ? 0 : 1,
-    // Compras é setor solo — almoço sem cobertura não é alerta
+    requiredWhileOpen: !optionalCover,
+    minPerHour: optionalCover ? 0 : 1,
+    requiredDailyMin: optionalCover ? 0 : 1,
     alertLunchWithoutCover: false,
     // Só Compras opera 09h–19h; demais setores 08h–18h
-    requiredFrom: isGeral ? undefined : isCompras ? '09:00' : '08:00',
-    requiredUntil: isGeral ? undefined : isCompras ? '19:00' : '18:00',
+    requiredFrom: optionalCover && !isCompras ? undefined : isCompras ? '09:00' : '08:00',
+    requiredUntil: optionalCover && !isCompras ? undefined : isCompras ? '19:00' : '18:00',
   };
 });
 
