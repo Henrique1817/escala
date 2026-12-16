@@ -227,6 +227,45 @@ export function primaryAccrualStatus(
   );
 }
 
+export interface YearMandatoryInfo {
+  /** Tem período aquisitivo que vence (sem dobra) até o fim deste ano */
+  isMandatory: boolean;
+  /** Dias obrigatórios neste ano que ainda faltam agendar */
+  pendingDays: number;
+  /** Período mais urgente que vence neste ano (se houver) */
+  accrual?: AccrualStatus;
+  /** Próximo prazo (mesmo se for em outro ano) */
+  nextDeadline?: string;
+}
+
+/** Informa se o colaborador é obrigado a tirar férias em `year` para não vencer em dobro. */
+export function mandatoryForYear(
+  statuses: AccrualStatus[],
+  year: number
+): YearMandatoryInfo {
+  const yearStart = `${year}-01-01`;
+  const yearEnd = `${year}-12-31`;
+  const dueThisYear = statuses.filter(
+    (s) => s.deadline >= yearStart && s.deadline <= yearEnd
+  );
+  if (dueThisYear.length > 0) {
+    const pendingDays = dueThisYear.reduce((sum, s) => sum + s.remaining, 0);
+    const first = dueThisYear.find((s) => s.remaining > 0) ?? dueThisYear[0];
+    return {
+      isMandatory: true,
+      pendingDays,
+      accrual: first,
+      nextDeadline: first.deadline,
+    };
+  }
+  const next = statuses.find((s) => s.deadline > yearEnd) ?? statuses[0];
+  return {
+    isMandatory: false,
+    pendingDays: 0,
+    nextDeadline: next?.deadline,
+  };
+}
+
 // ─── Limites de arraste / edição ─────────────────────────────────────────────
 export interface MoveBounds {
   minStart: string | null;

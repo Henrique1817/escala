@@ -27,6 +27,7 @@ import {
   diffDays,
   formatBr,
   holidayOn,
+  mandatoryForYear,
   monthShort,
   moveBounds,
   primaryAccrualStatus,
@@ -55,7 +56,7 @@ interface VacationAnnualViewProps {
 }
 
 type VacationViewMode = 'timeline' | 'calendar' | 'table';
-type RosterFilter = 'all' | '2027' | 'pending';
+type RosterFilter = 'all' | 'mandatory' | 'mandatory_pending' | 'optional';
 
 const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
@@ -237,12 +238,10 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
       .map((emp) => {
         const statuses = accrualStatuses(emp, storePeriods);
         const primary = primaryAccrualStatus(statuses, refIso);
+        const mandatory = mandatoryForYear(statuses, displayYear);
         const myPeriods = storePeriods
           .filter((p) => p.employeeId === emp.id)
           .sort((a, b) => a.startDate.localeCompare(b.startDate));
-        const hasYearLimit = statuses.some((s) =>
-          s.accrual.limitDate.startsWith(String(displayYear))
-        );
         const groupNames = (store.vacationRules?.groups ?? [])
           .filter((g) => g.employeeIds.includes(emp.id))
           .map((g) => g.name);
@@ -250,8 +249,8 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
           emp,
           statuses,
           primary,
+          mandatory,
           myPeriods,
-          hasYearLimit,
           groupNames,
           setor: setorById.get(emp.setorId),
         };
@@ -277,14 +276,14 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
           `${r.emp.name} ${r.setor?.name ?? ''} ${r.groupNames.join(' ')} ${(r.emp.vacationPrefs?.tags ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (rosterFilter === '2027') {
-        return (
-          r.hasYearLimit ||
-          r.myPeriods.some((p) => p.startDate.startsWith(String(displayYear)))
-        );
+      if (rosterFilter === 'mandatory') {
+        return r.mandatory.isMandatory;
       }
-      if (rosterFilter === 'pending') {
-        return (r.primary?.remaining ?? 0) > 0;
+      if (rosterFilter === 'mandatory_pending') {
+        return r.mandatory.isMandatory && r.mandatory.pendingDays > 0;
+      }
+      if (rosterFilter === 'optional') {
+        return !r.mandatory.isMandatory;
       }
       return true;
     });
@@ -577,10 +576,16 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
     [storePeriods, yearStart, yearEnd]
   );
 
-  const pendingCount = useMemo(
-    () => employeeRows.filter((r) => (r.primary?.remaining ?? 0) > 0).length,
-    [employeeRows]
-  );
+  const mandatoryStats = useMemo(() => {
+    const mandatory = employeeRows.filter((r) => r.mandatory.isMandatory);
+    const pending = mandatory.filter((r) => r.mandatory.pendingDays > 0);
+    const optional = employeeRows.length - mandatory.length;
+    return {
+      mandatoryCount: mandatory.length,
+      pendingCount: pending.length,
+      optionalCount: optional,
+    };
+  }, [employeeRows]);
 
   const planAvailable = planForStore(store.id, 2027).length > 0;
 
@@ -600,11 +605,21 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
                 {countInYear} bloco(s)
               </span>
-              {pendingCount > 0 && (
-                <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                  {pendingCount} com saldo pendente
-                </span>
-              )}
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  mandatoryStats.pendingCount > 0
+                    ? 'bg-rose-50 text-rose-700'
+                    : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {mandatoryStats.mandatoryCount} obrigatório(s) em {displayYear}
+                {mandatoryStats.pendingCount > 0
+                  ? ` · ${mandatoryStats.pendingCount} pendente(s)`
+                  : ' · todos agendados ✓'}
+              </span>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-500">
+                {mandatoryStats.optionalCount} não obrigatório(s)
+              </span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
               <span className="inline-flex items-center gap-1">
@@ -741,12 +756,16 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
                 <X className="h-3 w-3" />
               </button>
             )}
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+            <div className="inline-flex flex-wrap rounded-lg bg-slate-100 p-0.5 text-[11px]">
               {(
                 [
-                  ['all', 'Todos'],
-                  ['2027', `Prazo ${displayYear}`],
-                  ['pending', 'Saldo pendente'],
+                  ['all', `Todos (${employeeRows.length})`],
+                  ['mandatory', `Obrigatórios ${displayYear} (${mandatoryStats.mandatoryCount})`],
+                  [
+                    'mandatory_pending',
+                    `Pendentes ${displayYear} (${mandatoryStats.pendingCount})`,
+                  ],
+                  ['optional', `Não obrigatórios (${mandatoryStats.optionalCount})`],
                 ] as const
               ).map(([k, label]) => (
                 <button
@@ -755,7 +774,11 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
                   onClick={() => setRosterFilter(k)}
                   className={`rounded-md px-2.5 py-1 font-semibold transition ${
                     rosterFilter === k
-                      ? 'bg-white text-slate-900 shadow-sm'
+                      ? k === 'mandatory_pending'
+                        ? 'bg-rose-600 text-white shadow-sm'
+                        : k === 'mandatory'
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
@@ -809,6 +832,7 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
               <thead className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-2.5">Colaborador</th>
+                  <th className="px-3 py-2.5">Obrigatório {displayYear}?</th>
                   <th className="px-3 py-2.5">Admissão</th>
                   <th className="px-3 py-2.5">Período aquisitivo</th>
                   <th className="px-3 py-2.5">Data limite / Lim.S/Dobra</th>
@@ -818,7 +842,7 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRows.map(
-                  ({ emp, statuses, primary, myPeriods, groupNames, setor }) => {
+                  ({ emp, statuses, primary, mandatory, myPeriods, groupNames, setor }) => {
                     const color = personColor(emp.id, rosterIds);
                     const secondary = statuses.find((s) => s !== primary);
                     const pct =
@@ -876,6 +900,27 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
                               </div>
                             </div>
                           </div>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5">
+                          {mandatory.isMandatory ? (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                mandatory.pendingDays > 0
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {mandatory.pendingDays > 0
+                                ? `Sim · faltam ${mandatory.pendingDays}d`
+                                : 'Sim · agendado ✓'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                              {mandatory.nextDeadline
+                                ? `Não · prazo ${mandatory.nextDeadline.slice(0, 4)}`
+                                : 'Não · sem saldo'}
+                            </span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
                           {emp.admissionDate ? formatBr(emp.admissionDate) : '—'}

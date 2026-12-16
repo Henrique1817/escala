@@ -10,6 +10,7 @@ import {
   Layers,
   ListOrdered,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import type {
   Cargo,
@@ -21,6 +22,7 @@ import type {
 import {
   AccrualStatus,
   MoveBounds,
+  YearMandatoryInfo,
   accrualStatuses,
   addDays,
   clampStart,
@@ -28,6 +30,7 @@ import {
   diffDays,
   formatBr,
   holidayOn,
+  mandatoryForYear,
   maxIso,
   minIso,
   moveBounds,
@@ -40,7 +43,7 @@ import { personColor } from '../utils/personColors';
 import type { VacationEditorTarget } from './VacationEditorModal';
 
 export type TimelineZoom = 'year' | 'quarter' | 'month';
-export type TimelineGroupBy = 'setor' | 'deadline';
+export type TimelineGroupBy = 'setor' | 'mandatory' | 'deadline';
 
 interface Props {
   year: number;
@@ -65,6 +68,7 @@ interface EmpRowData {
   setor?: Setor;
   statuses: AccrualStatus[];
   primary?: AccrualStatus;
+  mandatory: YearMandatoryInfo;
   myPeriods: VacationPeriod[];
   groupNames: string[];
 }
@@ -266,6 +270,7 @@ export const VacationTimelineView: React.FC<Props> = ({
     return employees.map((emp) => {
       const statuses = accrualStatuses(emp, renderedPeriods);
       const primary = primaryAccrualStatus(statuses, refIso);
+      const mandatory = mandatoryForYear(statuses, year);
       const myPeriods = renderedPeriods
         .filter((p) => p.employeeId === emp.id)
         .sort((a, b) => a.startDate.localeCompare(b.startDate));
@@ -277,6 +282,7 @@ export const VacationTimelineView: React.FC<Props> = ({
         setor: setorById.get(emp.setorId),
         statuses,
         primary,
+        mandatory,
         myPeriods,
         groupNames,
       };
@@ -284,6 +290,34 @@ export const VacationTimelineView: React.FC<Props> = ({
   }, [employees, renderedPeriods, year, setorById, store.vacationRules]);
 
   const groupedSections = useMemo(() => {
+    if (groupBy === 'mandatory') {
+      const sortByDeadline = (a: EmpRowData, b: EmpRowData) => {
+        const da = a.mandatory.nextDeadline ?? a.primary?.deadline ?? '9999-12-31';
+        const db = b.mandatory.nextDeadline ?? b.primary?.deadline ?? '9999-12-31';
+        return da.localeCompare(db) || a.emp.name.localeCompare(b.emp.name);
+      };
+      const mandatoryRows = rows.filter((r) => r.mandatory.isMandatory).sort(sortByDeadline);
+      const optionalRows = rows.filter((r) => !r.mandatory.isMandatory).sort(sortByDeadline);
+      const sections: { id: string; name: string; color: string; rows: EmpRowData[] }[] = [];
+      if (mandatoryRows.length) {
+        sections.push({
+          id: '__mandatory__',
+          name: `Obrigatórios em ${year} (vence sem dobra em ${year})`,
+          color: '#E11D48',
+          rows: mandatoryRows,
+        });
+      }
+      if (optionalRows.length) {
+        sections.push({
+          id: '__optional__',
+          name: `Não obrigatórios em ${year} (prazo ${year + 1}+ ou PJ)`,
+          color: '#64748B',
+          rows: optionalRows,
+        });
+      }
+      return sections;
+    }
+
     if (groupBy === 'deadline') {
       const sorted = [...rows].sort((a, b) => {
         const da = a.primary?.deadline ?? '9999-12-31';
@@ -541,6 +575,18 @@ export const VacationTimelineView: React.FC<Props> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setGroupBy('mandatory')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                  groupBy === 'mandatory'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Obrigatório {year}
+              </button>
+              <button
+                type="button"
                 onClick={() => setGroupBy('deadline')}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
                   groupBy === 'deadline'
@@ -705,11 +751,14 @@ export const VacationTimelineView: React.FC<Props> = ({
                     <div className="grid grid-cols-[290px_1fr] bg-slate-50/70">
                       <button
                         type="button"
-                        onClick={() => groupBy === 'setor' && toggleSetor(sec.id)}
+                        onClick={() =>
+                          (groupBy === 'setor' || groupBy === 'mandatory') &&
+                          toggleSetor(sec.id)
+                        }
                         className="sticky left-0 z-10 flex items-center justify-between gap-2 border-r border-slate-200 bg-slate-50 px-3.5 py-1.5 text-left hover:bg-slate-100/80"
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          {groupBy === 'setor' &&
+                          {(groupBy === 'setor' || groupBy === 'mandatory') &&
                             (isCollapsed ? (
                               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                             ) : (
@@ -831,6 +880,35 @@ export const VacationTimelineView: React.FC<Props> = ({
                                       <Info className="h-3 w-3 shrink-0 text-slate-300" />
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1">
+                                      {row.mandatory.isMandatory ? (
+                                        <span
+                                          className={`rounded px-1 text-[9px] font-bold ${
+                                            row.mandatory.pendingDays > 0
+                                              ? 'bg-rose-100 text-rose-700'
+                                              : 'bg-emerald-50 text-emerald-700'
+                                          }`}
+                                          title={
+                                            row.mandatory.pendingDays > 0
+                                              ? `Obrigatório em ${year}: faltam ${row.mandatory.pendingDays}d até ${formatBr(row.mandatory.nextDeadline ?? '')}`
+                                              : `Obrigatório em ${year}: saldo já agendado`
+                                          }
+                                        >
+                                          {row.mandatory.pendingDays > 0
+                                            ? `Obrig. ${year} · falta ${row.mandatory.pendingDays}d`
+                                            : `Obrig. ${year} ✓`}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className="rounded bg-slate-100 px-1 text-[9px] font-medium text-slate-500"
+                                          title={
+                                            row.mandatory.nextDeadline
+                                              ? `Não obrigatório em ${year} (prazo até ${formatBr(row.mandatory.nextDeadline)})`
+                                              : `Sem obrigação cadastrada em ${year}`
+                                          }
+                                        >
+                                          Não obrig.
+                                        </span>
+                                      )}
                                       {groupNames.map((g) => (
                                         <span
                                           key={g}
