@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Store,
   Plus,
   Undo2,
@@ -14,6 +15,10 @@ import {
   CalendarRange,
   Wand2,
   PieChart,
+  Palmtree,
+  Check,
+  Building2,
+  Clock,
 } from 'lucide-react';
 import {
   Cargo,
@@ -72,6 +77,19 @@ interface TopHeaderProps {
   dbStatus?: 'local' | 'loading' | 'online' | 'offline';
 }
 
+const NAV_ITEMS: {
+  id: ActiveView;
+  label: string;
+  title: string;
+  icon: React.FC<{ className?: string }>;
+}[] = [
+  { id: 'calendar', label: 'Calendário', title: 'Escala mensal', icon: CalendarDays },
+  { id: 'timeline', label: 'Turnos', title: 'Turnos & Cobertura', icon: BarChart3 },
+  { id: 'team', label: 'Equipe', title: 'Equipe & Salários', icon: Users },
+  { id: 'analytics', label: 'Análises', title: 'Análises & Relatórios', icon: PieChart },
+  { id: 'vacations', label: 'Férias', title: 'Planejamento anual de férias', icon: Palmtree },
+];
+
 export const TopHeader: React.FC<TopHeaderProps> = ({
   store,
   stores = [],
@@ -109,241 +127,297 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onResetDemo,
   dbStatus = 'local',
 }) => {
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [empMenuOpen, setEmpMenuOpen] = useState(false);
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
+  const empMenuRef = useRef<HTMLDivElement>(null);
+  const wsMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(e.target as Node)
+        empMenuRef.current &&
+        !empMenuRef.current.contains(e.target as Node)
       ) {
-        setDropdownOpen(false);
+        setEmpMenuOpen(false);
+      }
+      if (wsMenuRef.current && !wsMenuRef.current.contains(e.target as Node)) {
+        setWsMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  const activeCompanyLabel =
+    companies.find((c) => c.slug === workspaceSlug)?.name ??
+    companyName ??
+    store.name;
+
+  const showStoreSeparately =
+    stores.length > 1 ||
+    store.name.trim().toLowerCase() !== activeCompanyLabel.trim().toLowerCase();
+
+  const dbDotClass =
+    dbStatus === 'online'
+      ? 'bg-emerald-500'
+      : dbStatus === 'loading'
+        ? 'bg-amber-400 animate-pulse'
+        : dbStatus === 'offline'
+          ? 'bg-rose-400'
+          : 'bg-slate-300';
+
+  const dbTitle =
+    dbStatus === 'online'
+      ? 'Sincronizado com Supabase'
+      : dbStatus === 'loading'
+        ? 'Sincronizando…'
+        : dbStatus === 'offline'
+          ? 'Modo offline (cache local)'
+          : 'Armazenamento local';
+
   return (
-    <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-      <div className="max-w-[1600px] mx-auto px-4 lg:px-6">
-        {/* Top Row: Brand, Navigation Tabs & Primary Actions */}
-        <div className="h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
-            {/* Brand */}
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white">
-                <CalendarRange className="w-4 h-4" />
-              </div>
-              <div className="leading-tight">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-bold text-slate-900 tracking-tight">
-                    Gestão de Escala
-                  </span>
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                    {mode === '6x1'
-                      ? '6x1'
-                      : mode === '5x2_9h'
-                        ? '5x2·9h'
-                        : '5x2·8h24'}
-                  </span>
-                  {dbStatus !== 'local' && (
-                    <span
-                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
-                        dbStatus === 'online'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : dbStatus === 'loading'
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : 'bg-slate-50 text-slate-500 border-slate-200'
-                      }`}
-                      title="Sincronização com o banco Supabase"
-                    >
-                      {dbStatus === 'online'
-                        ? 'DB'
-                        : dbStatus === 'loading'
-                          ? 'DB…'
-                          : 'DB off'}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {companies.length > 1 && onSelectCompany ? (
-                    <select
-                      className="text-[11px] border border-slate-200 rounded px-1 py-0.5 text-slate-600 max-w-[140px]"
-                      value={workspaceSlug ?? ''}
-                      onChange={(e) => onSelectCompany(e.target.value)}
-                      title="Empresa (workspace)"
-                    >
-                      {companies.map((c) => (
-                        <option key={c.slug} value={c.slug}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="text-[11px] text-slate-500">
-                      {companyName ?? store.name}
-                    </span>
-                  )}
-                  <span className="text-[11px] text-slate-300">·</span>
-                  {stores.length > 1 && onSelectStore ? (
-                    <select
-                      className="text-[11px] border border-slate-200 rounded px-1 py-0.5 text-slate-600 max-w-[140px]"
-                      value={activeStoreId ?? store.id}
-                      onChange={(e) => onSelectStore(e.target.value)}
-                      title="Loja"
-                    >
-                      {stores.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <button
-                      onClick={onOpenStoreModal}
-                      className="text-[11px] text-slate-500 hover:text-blue-600 transition-colors"
-                    >
-                      {store.name}
-                    </button>
-                  )}
-                  <span className="text-[11px] text-slate-500">
-                    {store.openTime}–{store.closeTime}
-                  </span>
-                  {onAddStore && (
-                    <button
-                      type="button"
-                      onClick={onAddStore}
-                      className="text-[10px] font-semibold text-blue-600 hover:underline"
-                    >
-                      + loja
-                    </button>
-                  )}
-                </div>
-              </div>
+    <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
+      {/* Linha 1: Marca + Empresa/Loja, Navegação limpa e Ações */}
+      <div className="mx-auto max-w-[1600px] px-4 lg:px-6">
+        <div className="flex h-14 items-center justify-between gap-3">
+          {/* Esquerda: Logo + Seletor unificado de Empresa/Loja */}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/20">
+              <CalendarRange className="h-4 w-4" />
             </div>
 
-            {/* Clean Underline Navigation */}
-            <nav className="hidden md:flex items-center gap-1 h-14">
+            <div className="relative" ref={wsMenuRef}>
               <button
-                onClick={() => onChangeView('calendar')}
-                className={`h-full px-3 flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors ${activeView === 'calendar'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                  }`}
+                type="button"
+                onClick={() => setWsMenuOpen((v) => !v)}
+                className="group flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 text-left transition hover:border-slate-300 hover:bg-slate-100/70"
+                title={`${activeCompanyLabel} · ${store.openTime}–${store.closeTime} · ${dbTitle}`}
               >
-                <CalendarDays className="w-3.5 h-3.5" />
-                <span>Calendário</span>
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${dbDotClass}`}
+                  title={dbTitle}
+                />
+                <div className="min-w-0 leading-none">
+                  <div className="flex items-center gap-1.5">
+                    <span className="max-w-[150px] truncate text-xs font-bold text-slate-900">
+                      {activeCompanyLabel}
+                    </span>
+                    {showStoreSeparately && (
+                      <span className="hidden max-w-[100px] truncate text-[11px] font-medium text-slate-500 xl:inline">
+                        / {store.name}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 hidden items-center gap-1 text-[10px] font-medium text-slate-500 sm:flex">
+                    <Clock className="h-2.5 w-2.5 text-slate-400" />
+                    <span>
+                      {store.openTime}–{store.closeTime}
+                    </span>
+                  </div>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-slate-600" />
               </button>
-              <button
-                onClick={() => onChangeView('timeline')}
-                className={`h-full px-3 flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors ${activeView === 'timeline'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                  }`}
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                <span>Turnos & Cobertura</span>
-              </button>
-              <button
-                onClick={() => onChangeView('team')}
-                className={`h-full px-3 flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors ${activeView === 'team'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                  }`}
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>Equipe & Salários</span>
-              </button>
-              <button
-                onClick={() => onChangeView('analytics')}
-                className={`h-full px-3 flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors ${activeView === 'analytics'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                  }`}
-              >
-                <PieChart className="w-3.5 h-3.5" />
-                <span>Análises & Relatórios</span>
-              </button>
-              <button
-                onClick={() => onChangeView('vacations')}
-                className={`h-full px-3 flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors ${activeView === 'vacations'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                  }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>Férias</span>
-              </button>
+
+              {wsMenuOpen && (
+                <div className="absolute left-0 mt-2 w-64 rounded-2xl border border-slate-200 bg-white py-2 shadow-xl shadow-slate-900/10 z-50">
+                  {companies.length > 0 && onSelectCompany && (
+                    <>
+                      <div className="px-3.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Empresa
+                      </div>
+                      {companies.map((c) => {
+                        const active = c.slug === workspaceSlug;
+                        return (
+                          <button
+                            key={c.slug}
+                            type="button"
+                            onClick={() => {
+                              setWsMenuOpen(false);
+                              if (!active) onSelectCompany(c.slug);
+                            }}
+                            className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-xs transition ${
+                              active
+                                ? 'bg-blue-50/70 font-semibold text-blue-700'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <Building2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                              <span className="truncate">{c.name}</span>
+                            </span>
+                            {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  {stores.length > 1 && onSelectStore && (
+                    <>
+                      <div className="mt-1.5 border-t border-slate-100 px-3.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Unidade / Loja
+                      </div>
+                      {stores.map((s) => {
+                        const active = s.id === (activeStoreId ?? store.id);
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              setWsMenuOpen(false);
+                              onSelectStore(s.id);
+                            }}
+                            className={`flex w-full items-center justify-between px-3.5 py-1.5 text-left text-xs transition ${
+                              active
+                                ? 'bg-blue-50/70 font-semibold text-blue-700'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <Store className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                              <span className="truncate">{s.name}</span>
+                            </span>
+                            {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  <div className="mt-1.5 border-t border-slate-100 px-2 pt-1.5 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWsMenuOpen(false);
+                        onOpenStoreModal();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Store className="h-3.5 w-3.5 text-slate-400" />
+                      Configurar loja ({store.openTime}–{store.closeTime})
+                    </button>
+                    {onAddStore && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWsMenuOpen(false);
+                          onAddStore();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-blue-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Adicionar nova loja
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Separador vertical */}
+            <div className="hidden h-5 w-px bg-slate-200 md:block" />
+
+            {/* Navegação principal em linha única (sem quebra!) */}
+            <nav className="hidden items-center gap-0.5 md:flex">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.title}
+                    onClick={() => onChangeView(item.id)}
+                    className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                      active
+                        ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200/70'
+                        : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        active ? 'text-blue-600' : 'text-slate-400'
+                      }`}
+                    />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
             </nav>
           </div>
 
-          {/* Right Actions */}
-          <div className="flex items-center gap-2">
-            <div className="hidden xl:flex items-center gap-0.5 pr-2 border-r border-slate-200">
+          {/* Direita: Ações com altura uniforme e sem quebra */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className="hidden items-center gap-0.5 pr-1.5 border-r border-slate-200 xl:flex">
               <button
+                type="button"
                 onClick={onUndo}
                 disabled={!canUndo}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
                 title="Desfazer"
               >
-                <Undo2 className="w-4 h-4" />
+                <Undo2 className="h-3.5 w-3.5" />
               </button>
               <button
+                type="button"
                 onClick={onRedo}
                 disabled={!canRedo}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
                 title="Refazer"
               >
-                <Redo2 className="w-4 h-4" />
+                <Redo2 className="h-3.5 w-3.5" />
               </button>
             </div>
 
             <button
+              type="button"
               onClick={onOptimizeSchedule}
               disabled={optimizing}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white transition-colors"
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
               title="IA organiza turnos 42h/sem e a melhor folga de cada um"
             >
               <Wand2
-                className={`w-3.5 h-3.5 ${optimizing ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 shrink-0 ${optimizing ? 'animate-spin' : ''}`}
               />
               <span className="hidden sm:inline">
-                {optimizing ? 'IA organizando…' : 'Organizar com IA'}
+                {optimizing ? 'Organizando…' : 'Organizar IA'}
               </span>
             </button>
 
             <button
+              type="button"
               onClick={onOpenSetorCargoModal}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"
+              className="hidden h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 lg:inline-flex"
+              title="Configurar Setores & Cargos"
             >
-              <Layers className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">Setores & Cargos</span>
+              <Layers className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <span>Setores</span>
             </button>
 
             <button
+              type="button"
               onClick={onOpenStoreModal}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"
+              className="hidden h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 lg:inline-flex"
               title="Configurar Loja"
             >
-              <Store className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">Loja</span>
+              <Store className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <span>Loja</span>
             </button>
 
             {/* + Funcionário */}
-            <div className="relative" ref={dropdownRef}>
+            <div className="relative" ref={empMenuRef}>
               <button
-                onClick={() => setDropdownOpen((v) => !v)}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+                type="button"
+                onClick={() => setEmpMenuOpen((v) => !v)}
+                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 <span>Funcionário</span>
               </button>
 
-              {dropdownOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white text-slate-900 rounded-xl shadow-lg border border-slate-200 py-2 z-50">
-                  <div className="px-3.5 py-1.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              {empMenuOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl border border-slate-200 bg-white py-2 text-slate-900 shadow-xl shadow-slate-900/10 z-50">
+                  <div className="px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Adicionar por cargo
                   </div>
                   <div className="max-h-60 overflow-y-auto">
@@ -354,15 +428,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       return (
                         <button
                           key={cargo.id}
+                          type="button"
                           onClick={() => {
-                            setDropdownOpen(false);
+                            setEmpMenuOpen(false);
                             onOpenAddEmployee(cargo.id);
                           }}
-                          className="w-full px-3.5 py-2 flex items-center justify-between text-left hover:bg-slate-50 transition-colors"
+                          className="flex w-full items-center justify-between px-3.5 py-2 text-left transition hover:bg-slate-50"
                         >
                           <div className="flex items-center gap-2.5">
                             <span
-                              className="w-2 h-2 rounded-full"
+                              className="h-2 w-2 rounded-full"
                               style={{ backgroundColor: cargo.color }}
                             />
                             <span className="text-xs font-medium text-slate-800">
@@ -376,15 +451,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       );
                     })}
                   </div>
-                  <div className="border-t border-slate-100 mt-1.5 pt-1.5 px-2">
+                  <div className="mt-1.5 border-t border-slate-100 px-2 pt-1.5">
                     <button
+                      type="button"
                       onClick={() => {
-                        setDropdownOpen(false);
+                        setEmpMenuOpen(false);
                         onOpenAddEmployee();
                       }}
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <Plus className="h-3.5 w-3.5" />
                       <span>Novo Cadastro (CLT ou PJ)</span>
                     </button>
                   </div>
@@ -393,56 +469,37 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
 
             <button
+              type="button"
               onClick={onResetDemo}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
               title="Restaurar dados iniciais"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
+      </div>
 
-        {/* Second Sub-bar: Filters, Month & 6x1/5x2 Switch */}
-        <div className="py-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+      {/* Linha 2: Barra de contexto (Filtros, Mês e Regime 6x1 / 5x2) */}
+      <div className="border-t border-slate-100 bg-slate-50/70">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 py-2 lg:px-6">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Mobile view switcher */}
-            <div className="flex md:hidden items-center bg-slate-100 p-0.5 rounded-lg">
-              <button
-                onClick={() => onChangeView('calendar')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium ${activeView === 'calendar'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500'
+            {/* Navegação mobile */}
+            <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 md:hidden">
+              {NAV_ITEMS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onChangeView(item.id)}
+                  className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                    activeView === item.id
+                      ? 'bg-blue-50 text-blue-700'
+                      : 'text-slate-500'
                   }`}
-              >
-                Calendário
-              </button>
-              <button
-                onClick={() => onChangeView('timeline')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium ${activeView === 'timeline'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500'
-                  }`}
-              >
-                Turnos
-              </button>
-              <button
-                onClick={() => onChangeView('team')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium ${activeView === 'team'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500'
-                  }`}
-              >
-                Equipe
-              </button>
-              <button
-                onClick={() => onChangeView('analytics')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium ${activeView === 'analytics'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500'
-                  }`}
-              >
-                Análises
-              </button>
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
 
             <CustomSelect
@@ -477,55 +534,63 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               ]}
             />
 
-            <div className="flex items-center bg-slate-50 border border-slate-200 rounded-lg px-1 py-0.5">
+            <div className="flex items-center rounded-lg border border-slate-200 bg-white px-1 py-0.5 shadow-2xs">
               <button
+                type="button"
                 onClick={onPrevMonth}
-                className="p-1 rounded hover:bg-white text-slate-500 hover:text-slate-800"
+                className="rounded p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
                 aria-label="Mês anterior"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="text-xs font-semibold text-slate-800 px-2 min-w-[116px] text-center">
+              <span className="min-w-[116px] px-2 text-center text-xs font-semibold text-slate-800">
                 {MONTH_NAMES[monthIndex]} {year}
               </span>
               <button
+                type="button"
                 onClick={onNextMonth}
-                className="p-1 rounded hover:bg-white text-slate-500 hover:text-slate-800"
+                className="rounded p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
                 aria-label="Próximo mês"
               >
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          {/* 6x1 vs 5x2 (8h24) vs 5x2 9h */}
-          <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+          {/* Seletor de regime 6x1 / 5x2 */}
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs">
             <button
+              type="button"
               onClick={() => onChangeMode('6x1')}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${mode === '6x1'
-                  ? 'bg-white text-slate-900 shadow-xs'
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-all ${
+                mode === '6x1'
+                  ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
-                }`}
+              }`}
             >
               6x1 · 44h
             </button>
             <button
+              type="button"
               onClick={() => onChangeMode('5x2')}
               title="8h24/dia · folga Seg–Sáb · 42h/sem"
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${mode === '5x2'
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-all ${
+                mode === '5x2'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
-                }`}
+              }`}
             >
               5x2 · 8h24
             </button>
             <button
+              type="button"
               onClick={() => onChangeMode('5x2_9h')}
               title="9h/dia · folga só Seg–Sex · sábado sempre 6h · 42h/sem"
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${mode === '5x2_9h'
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-all ${
+                mode === '5x2_9h'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
-                }`}
+              }`}
             >
               5x2 · 9h
             </button>
