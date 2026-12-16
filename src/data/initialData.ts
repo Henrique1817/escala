@@ -11,7 +11,7 @@ import { buildFourMedSeed } from './fourMedData';
  * Suba este número para republicar a equipe no link
  * (substitui cache local do demo antigo).
  */
-export const DATA_SEED_VERSION = 10;
+export const DATA_SEED_VERSION = 11;
 
 /** Slug da 2ª empresa (workspace isolado; nunca misturar com default). */
 export const SECOND_COMPANY_SLUG = 'fourmed';
@@ -29,6 +29,7 @@ export const INITIAL_STORE: StoreConfig = {
   overtimeSundayMultiplier: 2.0,
   maxOvertimeHoursPerDay: 2,
   holidays: [25],
+  teamWideOffDays: [25],
   closedWeekdays: [0], // Domingo fechado
   demandCurve: [
     1.2, 2.5, 4.2, 5.6, 5.9, 5.5, 4.3, 3.8, 4.1, 4.9, 5.8, 6.6, 6.8, 5.9, 4.7,
@@ -226,20 +227,32 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     salary: 5400,
     cltChargesPct: 0,
     current6x1: {
-      start: '14:30',
+      start: '12:30',
       lunchStart: '',
       lunchEnd: '',
       end: '21:00',
       weeklyHours: 40,
       restDayOfWeek: 0,
+      saturday: {
+        start: '08:00',
+        lunchStart: '',
+        lunchEnd: '',
+        end: '14:00',
+      },
+    },
+    optimizedShift5x2: {
+      start: '12:30',
+      lunchStart: '',
+      lunchEnd: '',
+      end: '21:00',
     },
     // Farmacêutico: sem 2ª folga (só domingo / loja fechada)
     restDays5x2: [0, 0],
     restMode: 'fixa',
     shiftCode: 'PJ',
     turno: 'tarde',
-    pjNoFixedSchedule: true,
-    pjAvailability: 'Flexível · Prioridade Tarde/Fechamento',
+    pjNoFixedSchedule: false,
+    pjAvailability: 'Tarde · Seg–Sex 12:30–21:00 · Sáb/feriado 08:00–14:00',
     pjHourlyRate: 45,
     pjCanCoverCargoIds: ['cargo-balconista', 'cargo-atendente'],
     allowOvertime: false,
@@ -257,17 +270,29 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       start: '08:00',
       lunchStart: '',
       lunchEnd: '',
-      end: '14:30',
+      end: '18:00',
       weeklyHours: 40,
       restDayOfWeek: 0,
+      saturday: {
+        start: '14:00',
+        lunchStart: '',
+        lunchEnd: '',
+        end: '20:00',
+      },
+    },
+    optimizedShift5x2: {
+      start: '08:00',
+      lunchStart: '',
+      lunchEnd: '',
+      end: '18:00',
     },
     // Farmacêutico: sem 2ª folga (só domingo / loja fechada)
     restDays5x2: [0, 0],
     restMode: 'fixa',
     shiftCode: 'PJ',
     turno: 'manha',
-    pjNoFixedSchedule: true,
-    pjAvailability: 'Flexível · Prioridade Abertura/Manhã',
+    pjNoFixedSchedule: false,
+    pjAvailability: 'Manhã · Seg–Sex 08:00–18:00 · Sáb/feriado 14:00–20:00',
     pjHourlyRate: 45,
     pjCanCoverCargoIds: ['cargo-balconista', 'cargo-atendente'],
     allowOvertime: false,
@@ -292,39 +317,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   },
 ];
 
-/**
- * Farmacêuticos PJ cobrindo a loja o mês inteiro (exceto domingo).
- */
-export const INITIAL_OVERRIDES: DayOverridesMap = (() => {
-  const map: DayOverridesMap = { 'emp-6': {}, 'emp-7': {} };
-  for (let d = 1; d <= 31; d++) {
-    const dow = new Date(2026, 11, d).getDay();
-    if (dow === 0) {
-      map['emp-6'][d] = { isOff: true };
-      map['emp-7'][d] = { isOff: true };
-      continue;
-    }
-    map['emp-6'][d] = {
-      isOff: false,
-      customShift: {
-        start: '08:00',
-        lunchStart: '',
-        lunchEnd: '',
-        end: '14:30',
-      },
-    };
-    map['emp-7'][d] = {
-      isOff: false,
-      customShift: {
-        start: '14:30',
-        lunchStart: '',
-        lunchEnd: '',
-        end: '21:00',
-      },
-    };
-  }
-  return map;
-})();
+/** Farmacêuticos usam horário fixo do cadastro (sem override diário). */
+export const INITIAL_OVERRIDES: DayOverridesMap = {};
 
 /** Seed da 2ª empresa = FourMed (turnos A/B/Estudantil + setores). */
 export function buildSecondCompanySeed(_slug: string = SECOND_COMPANY_SLUG) {

@@ -18,6 +18,7 @@ import {
   ScheduleMode,
   Setor,
   StoreConfig,
+  VacationPeriod,
 } from '../types/schedule';
 import {
   MONTH_NAMES,
@@ -30,6 +31,7 @@ import {
 import { CoverageChart } from './CoverageChart';
 import { CustomSelect } from './CustomSelect';
 import { exportScheduleToPdf } from '../utils/exportSchedule';
+import { personColor } from '../utils/personColors';
 import { QuickPjCoverRequest } from './QuickPjCoverModal';
 
 interface CalendarBoardProps {
@@ -42,6 +44,7 @@ interface CalendarBoardProps {
   cargos: Cargo[];
   setores: Setor[];
   employees: Employee[];
+  vacationPeriods: VacationPeriod[];
   selectedSetorId: string;
   selectedEmployeeId: string;
   onSelectEmployee: (empId: string) => void;
@@ -54,6 +57,39 @@ interface CalendarBoardProps {
 
 const WEEK_HEADERS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
+function isoDay(year: number, monthIndex: number, day: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function formatBr(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatShort(isoDate: string): string {
+  const [, m, d] = isoDate.split('-');
+  return `${d}/${m}`;
+}
+
+function vacationOnDay(
+  periods: VacationPeriod[],
+  employeeId: string,
+  isoDate: string
+): VacationPeriod | undefined {
+  return periods.find(
+    (p) =>
+      p.employeeId === employeeId &&
+      p.status !== 'cancelado' &&
+      p.startDate <= isoDate &&
+      isoDate <= p.endDate
+  );
+}
+
+function vacationDetail(period: VacationPeriod | undefined): string {
+  if (!period) return 'Férias';
+  return `Férias · ${formatBr(period.startDate)} a ${formatBr(period.endDate)} · ${period.days} dias`;
+}
+
 export const CalendarBoard: React.FC<CalendarBoardProps> = ({
   year,
   monthIndex,
@@ -64,6 +100,7 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
   cargos,
   setores,
   employees,
+  vacationPeriods,
   selectedSetorId,
   selectedEmployeeId,
   onSelectEmployee,
@@ -110,6 +147,8 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
     selectedSetorId === 'all'
       ? cargos
       : cargos.filter((c) => c.setorId === selectedSetorId);
+
+  const rosterIds = employees.map((e) => e.id);
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -224,7 +263,11 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
             const pjFlex = filteredSchedules.filter(
               (s) => !s.isOff && s.isPjFlexible && s.shift === null
             );
+            const onVacation = filteredSchedules.filter(
+              (s) => s.absenceReason === 'ferias'
+            );
             const offCount = filteredSchedules.filter((s) => s.isOff).length;
+            const dayIso = isoDay(year, monthIndex, da.day);
 
             const hasCritical = da.alertCount > 0;
             const hasWarn = !hasCritical && da.belowMinIntervals.length > 0;
@@ -287,11 +330,49 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                     );
                     if (!empSched) return null;
                     if (empSched.isOff) {
+                      const period =
+                        empSched.absenceReason === 'ferias'
+                          ? vacationOnDay(
+                              vacationPeriods,
+                              focusedEmployee.id,
+                              dayIso
+                            )
+                          : undefined;
+                      const color =
+                        empSched.absenceReason === 'ferias'
+                          ? personColor(focusedEmployee.id, rosterIds)
+                          : null;
                       return (
-                        <div className="flex-1 flex flex-col justify-center items-center py-2">
-                          <span className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-500">
-                            Folga
+                        <div className="flex-1 flex flex-col justify-center items-center gap-1 py-2">
+                          <span
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                              color ? '' : 'bg-slate-100 text-slate-500'
+                            }`}
+                            style={
+                              color
+                                ? {
+                                    backgroundColor: color.soft,
+                                    color: color.fg,
+                                    boxShadow: `inset 0 0 0 1px ${color.border}`,
+                                  }
+                                : undefined
+                            }
+                          >
+                            {empSched.absenceReason === 'ferias'
+                              ? 'Férias'
+                              : 'Folga'}
                           </span>
+                          {period && color && (
+                            <span
+                              className="px-1 text-center text-[9px] font-medium leading-snug"
+                              style={{ color: color.fg }}
+                            >
+                              {formatBr(period.startDate)} a{' '}
+                              {formatBr(period.endDate)}
+                              <br />
+                              {period.days} dias
+                            </span>
+                          )}
                         </div>
                       );
                     }
@@ -378,12 +459,47 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                           {pjFlex.length} PJ flexível
                         </div>
                       )}
+                      {onVacation.map((s) => {
+                        const period = vacationOnDay(
+                          vacationPeriods,
+                          s.employee.id,
+                          dayIso
+                        );
+                        const color = personColor(s.employee.id, rosterIds);
+                        return (
+                          <div
+                            key={`ferias-${s.employee.id}`}
+                            className="px-1.5 py-0.5 rounded-md text-[10px] font-medium leading-snug"
+                            style={{
+                              backgroundColor: color.soft,
+                              color: color.fg,
+                              boxShadow: `inset 3px 0 0 ${color.border}`,
+                            }}
+                            title={`${s.employee.name} · ${vacationDetail(period)}`}
+                          >
+                            <div>
+                              {s.employee.name.split(' ')[0]} · Férias
+                              {period ? ` · ${period.days} dias` : ''}
+                            </div>
+                            {period && (
+                              <div className="text-[9px] font-normal">
+                                {formatShort(period.startDate)} a{' '}
+                                {formatShort(period.endDate)}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
 
                     {/* Cell Footer */}
                     <div className="mt-1.5 pt-1 border-t border-slate-100 flex items-center justify-between text-[9px] text-slate-400 font-medium">
                       <span>{working.length} trab.</span>
-                      <span>{offCount} folga</span>
+                      <span>
+                        {onVacation.length > 0
+                          ? `${onVacation.length} férias`
+                          : `${offCount} folga`}
+                      </span>
                     </div>
                   </>
                 )}
@@ -582,14 +698,30 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                                 ? 'bg-slate-50/70 border-slate-200/70'
                                 : 'bg-white border-slate-200'
                               }`}
+                            style={
+                              row.absenceReason === 'ferias'
+                                ? {
+                                    backgroundColor: personColor(emp.id, rosterIds).soft,
+                                    borderColor: personColor(emp.id, rosterIds).border,
+                                  }
+                                : undefined
+                            }
                           >
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span
-                                  className={`text-xs font-semibold truncate ${row.isOff
-                                      ? 'text-slate-400'
-                                      : 'text-slate-900'
-                                    }`}
+                                  className={`text-xs font-semibold truncate ${
+                                    row.absenceReason === 'ferias'
+                                      ? ''
+                                      : row.isOff
+                                        ? 'text-slate-400'
+                                        : 'text-slate-900'
+                                  }`}
+                                  style={
+                                    row.absenceReason === 'ferias'
+                                      ? { color: personColor(emp.id, rosterIds).fg }
+                                      : undefined
+                                  }
                                 >
                                   {emp.name}
                                 </span>
@@ -612,9 +744,25 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
                                     Sem horário fixo
                                   </span>
                                 ) : row.isOff ? (
-                                  <span>
+                                  <span
+                                    style={
+                                      row.absenceReason === 'ferias'
+                                        ? { color: personColor(emp.id, rosterIds).fg }
+                                        : undefined
+                                    }
+                                  >
                                     {row.absenceReason === 'ferias'
-                                      ? 'Férias'
+                                      ? vacationDetail(
+                                          vacationOnDay(
+                                            vacationPeriods,
+                                            emp.id,
+                                            isoDay(
+                                              year,
+                                              monthIndex,
+                                              selectedAnalysis.day
+                                            )
+                                          )
+                                        )
                                       : row.absenceReason === 'atestado'
                                         ? 'Atestado'
                                         : 'Folga programada'}

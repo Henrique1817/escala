@@ -40,6 +40,58 @@ export function isFirstScheduleWeek(
   );
 }
 
+/** Semana 28–31/dez: 2ª folga só no dia 1º (escala de janeiro). */
+export function isDecemberYearEndWorkDays(
+  monthIndex: number,
+  day: number
+): boolean {
+  return monthIndex === 11 && day >= 28 && day <= 31;
+}
+
+export function isNewYearClosedDay(monthIndex: number, day: number): boolean {
+  return monthIndex === 0 && day === 1;
+}
+
+export function isChristmasClosedDay(monthIndex: number, day: number): boolean {
+  return monthIndex === 11 && day === 25;
+}
+
+function isFourMedStoreId(store: StoreConfig): boolean {
+  return store.id === 'fourmed-store-1' || store.id.startsWith('fourmed-');
+}
+
+/** Natal (dez) e Ano Novo (jan) fecham a loja. FourMed também fecha nos demais feriados listados. */
+export function isClosedHolidayDay(
+  store: StoreConfig,
+  monthIndex: number,
+  day: number
+): boolean {
+  if (
+    isNewYearClosedDay(monthIndex, day) ||
+    isChristmasClosedDay(monthIndex, day)
+  ) {
+    return true;
+  }
+  if (!isFourMedStoreId(store)) return false;
+  if (day === CHRISTMAS_DAY && monthIndex !== 11) return false;
+  if (day === 1 && monthIndex !== 0) return false;
+  const listed = store.teamWideOffDays ?? store.holidays ?? [];
+  return listed.includes(day) || (store.holidays ?? []).includes(day);
+}
+
+/** Feriado em que a farmácia abre (horário de sábado). Natal e Ano Novo ficam de fora. */
+export function isOpenHolidayDay(
+  store: StoreConfig,
+  monthIndex: number,
+  day: number
+): boolean {
+  if (isClosedHolidayDay(store, monthIndex, day)) return false;
+  if (!(store.holidays ?? []).includes(day)) return false;
+  if (day === CHRISTMAS_DAY && monthIndex !== 11) return false;
+  if (day === 1 && monthIndex !== 0) return false;
+  return true;
+}
+
 export function getWorkedMinutes(shift: ShiftWindow | null): number {
   if (!shift) return 0;
   const start = parseTimeToMinutes(shift.start);
@@ -379,8 +431,7 @@ export function getTeamHolidaysInSundayWeek(
     const d = sunday + i;
     if (d >= 1 && d <= daysInMonth) inWeek.push(d);
   }
-  const teamOff = resolveTeamWideOffDays(store);
-  return inWeek.filter((d) => teamOff.includes(d));
+  return inWeek.filter((d) => isClosedHolidayDay(store, monthIndex, d));
 }
 
 export function clampSecondRestDay(
@@ -486,11 +537,37 @@ function saturdayBandForEmployee(
   return start >= 11 * 60 ? 'afternoon' : 'morning';
 }
 
-/** Turno de sábado do funcionário (cadastrado ou padrão 6h do turno). */
+/** Turno de sábado/feriado: Interativa 08–14 (manhã) ou 14–20 (tarde). */
 export function resolveSaturdayShift(
   emp: Employee,
   store: StoreConfig
 ): ShiftWindow {
+  const fourMed = isFourMedStoreId(store);
+  if (!fourMed) {
+    // Farmacêuticos: sábado/feriado invertido em relação à semana
+    if (/farma/i.test(emp.cargoId) || /farmac/i.test(emp.cargoId)) {
+      // Semana manhã → sábado/feriado tarde; semana tarde → sábado/feriado manhã
+      const afternoonWeek =
+        emp.turno === 'tarde' ||
+        parseTimeToMinutes(emp.current6x1.start) >= 12 * 60;
+      return buildSaturdayBandShift(
+        afternoonWeek ? 'morning' : 'afternoon',
+        store
+      );
+    }
+    // Demais: manhã na semana → 08–14; tarde/intermediário → 14–20
+    const band =
+      emp.turno === 'tarde' || emp.turno === 'intermediario'
+        ? 'afternoon'
+        : emp.turno === 'manha'
+          ? 'morning'
+          : saturdayBandForEmployee(emp);
+    return buildSaturdayBandShift(
+      band === 'mid' ? 'afternoon' : band,
+      store
+    );
+  }
+
   const sat = emp.current6x1.saturday;
   if (sat?.start && sat?.end) {
     return {
@@ -924,7 +1001,8 @@ function autoAllocateFlexiblePjs(params: {
         isFiveByTwoMode(mode) &&
         dayOfWeek !== 0 &&
         !pharmacistWorksEveryOpenDay(s.employee, cargos) &&
-        !isFirstScheduleWeek(year, monthIndex, day)
+        !isFirstScheduleWeek(year, monthIndex, day) &&
+        !isDecemberYearEndWorkDays(monthIndex, day)
       ) {
         const rotating = getRotatingSecondRestDay(s.employee, weekIndex, mode);
         if (dayOfWeek === rotating) return false;
@@ -964,6 +1042,7 @@ function autoAllocateFlexiblePjs(params: {
     if (pharmacistWorksEveryOpenDay(s.employee, cargos)) continue;
     if (!isFiveByTwoMode(mode) || dayOfWeek === 0) continue;
     if (isFirstScheduleWeek(year, monthIndex, day)) continue;
+    if (isDecemberYearEndWorkDays(monthIndex, day)) continue;
     const rotating = getRotatingSecondRestDay(s.employee, weekIndex, mode);
     if (dayOfWeek === rotating) {
       next[i] = {
@@ -1286,14 +1365,16 @@ export function analyzeDay(params: {
   } = params;
 
   const dayOfWeek = getDayOfWeek(year, monthIndex, day);
-  const isHoliday = (store.holidays ?? []).includes(day);
-  const christmasOff = isTeamWideHoliday(store, day);
-  // Domingo fechado OU Natal (folga coletiva). Outros feriados: loja aberta.
+  const collectiveHolidayOff = isClosedHolidayDay(store, monthIndex, day);
+  const isHoliday =
+    collectiveHolidayOff || isOpenHolidayDay(store, monthIndex, day);
+  // Domingo fechado OU feriado coletivo (Natal / Ano Novo / FourMed: feriados).
+  // Farmácia: demais feriados a loja trabalha em horário de sábado.
   const storeClosed =
-    isStoreClosedOnWeekday(dayOfWeek, store) || christmasOff;
-  // Horário de sábado só em feriados em que a loja trabalha (não no Natal)
+    isStoreClosedOnWeekday(dayOfWeek, store) || collectiveHolidayOff;
+  // Horário de sábado só em feriados em que a loja trabalha
   const isSatOrHoliday =
-    dayOfWeek === 6 || (isHoliday && !christmasOff);
+    dayOfWeek === 6 || (isHoliday && !collectiveHolidayOff);
   const effectiveOpenTime = storeClosed
     ? '00:00'
     : isSatOrHoliday
@@ -1331,21 +1412,31 @@ export function analyzeDay(params: {
     color: '#94A3B8',
   };
 
-  // Loja fechada (ex.: domingo): todos de folga, sem alertas de cobertura
+  // Loja fechada (domingo / feriado coletivo): todos de folga, sem alertas
   if (storeClosed) {
     const schedules: DayEmployeeSchedule[] = effectiveEmployees.map((emp) => {
       const cargo = cargoMap.get(emp.cargoId) ?? fallbackCargo;
       const setor = setorMap.get(emp.setorId) ?? fallbackSetor;
+      const onVacation = overrides[emp.id]?.[day]?.reason === 'ferias';
       return {
         employee: emp,
         cargo,
         setor,
         isOff: true,
+        absenceReason: onVacation
+          ? ('ferias' as const)
+          : collectiveHolidayOff
+            ? ('folga' as const)
+            : undefined,
         isPjFlexible: emp.contractType === 'PJ' && emp.pjNoFixedSchedule,
         isOvertime: false,
         shift: null,
         workedMinutes: 0,
-        shiftLabel: 'F',
+        shiftLabel: onVacation
+          ? 'FE'
+          : collectiveHolidayOff || isHoliday
+            ? 'FER'
+            : 'F',
       };
     });
     return {
@@ -1518,8 +1609,11 @@ export function analyzeDay(params: {
           if (second === 6) {
             // Folga sáb+dom (sem pool de plantão): sábado também é folga
             isOff = dayOfWeek === 6;
-          } else if (isFirstScheduleWeek(year, monthIndex, day)) {
-            // Interativa: na 1ª semana da escala ninguém usa a 2ª folga
+          } else if (
+            isFirstScheduleWeek(year, monthIndex, day) ||
+            isDecemberYearEndWorkDays(monthIndex, day)
+          ) {
+            // 1ª semana da escala e 28–31/dez: sem 2ª folga (cai no dia 1º)
             isOff = false;
           } else {
             // Domingo fechado + 1 folga rotativa Seg–Sex
@@ -2112,7 +2206,7 @@ export function optimizeSchedule(params: {
 
       for (const d of scheduleDays) {
         const dow = getDayOfWeek(year, monthIndex, d);
-        const isHol = isTeamWideHoliday(store, d);
+        const isHol = isClosedHolidayDay(store, monthIndex, d);
         if (isStoreClosedOnWeekday(dow, store) || isHol) {
           for (const pj of cargoPjs.slice(0, 2)) {
             if (overrides[pj.id]?.[d]?.reason === 'ferias') continue;
@@ -2128,8 +2222,10 @@ export function optimizeSchedule(params: {
         ) {
           continue;
         }
-        const dOpen = dow === 6 ? satOpen : storeOpen;
-        const dClose = dow === 6 ? satClose : storeClose;
+        const satHours =
+          dow === 6 || isOpenHolidayDay(store, monthIndex, d);
+        const dOpen = satHours ? satOpen : storeOpen;
+        const dClose = satHours ? satClose : storeClose;
         const midMin = dOpen + Math.floor((dClose - dOpen) / 2);
 
         newOverrides[cargoPjs[0].id] = {
@@ -2163,11 +2259,15 @@ export function optimizeSchedule(params: {
     // 2B) Para cada dia da escala, aloca PJs disponíveis nas lacunas de cargo obrigatório ou mínimo de pessoas
     for (const d of scheduleDays) {
       const dow = getDayOfWeek(year, monthIndex, d);
-      if (isStoreClosedOnWeekday(dow, store) || isTeamWideHoliday(store, d)) {
+      if (
+        isStoreClosedOnWeekday(dow, store) ||
+        isClosedHolidayDay(store, monthIndex, d)
+      ) {
         continue;
       }
-      const dOpen = dow === 6 ? satOpen : storeOpen;
-      const dClose = dow === 6 ? satClose : storeClose;
+      const satHours = dow === 6 || isOpenHolidayDay(store, monthIndex, d);
+      const dOpen = satHours ? satOpen : storeOpen;
+      const dClose = satHours ? satClose : storeClose;
 
       const dayAnalysis = analyzeDay({
         year,

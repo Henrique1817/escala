@@ -266,9 +266,12 @@ function buildEmployeeDayCells(params: {
       }
 
       if (sched.isOff) {
+        if (da.isHoliday) {
+          // Feriado: não entra na lista de folgas nem nas horas
+          return `<td class="cell-off cell-sun"><span class="badge-feriado">FERIADO</span></td>`;
+        }
         offDates.push(`${dayStr}/${monthNum} (${wk})`);
-        const sunClass =
-          da.dayOfWeek === 0 || da.isHoliday ? ' cell-sun' : '';
+        const sunClass = da.dayOfWeek === 0 ? ' cell-sun' : '';
         return `<td class="cell-off${sunClass}"><span class="badge-off">FOLGA</span></td>`;
       }
 
@@ -868,6 +871,18 @@ export async function exportScheduleToPdf(params: {
       color: #1d4ed8;
       font-weight: 750;
       font-size: 6.8pt;
+      letter-spacing: 0.3px;
+      padding: 1.5px 3.5px;
+      border-radius: 1.1mm;
+      white-space: nowrap;
+      line-height: 1.2;
+    }
+    .badge-feriado {
+      display: inline-block;
+      background: #e0e7ff;
+      color: #3730a3;
+      font-weight: 750;
+      font-size: 6.5pt;
       letter-spacing: 0.3px;
       padding: 1.5px 3.5px;
       border-radius: 1.1mm;
@@ -1568,6 +1583,7 @@ export function exportScheduleToCsv(params: {
 
       if (!sched) return '-';
       if (sched.isOff) {
+        if (da.isHoliday) return 'FERIADO';
         offDates.push(`${dayStr}/${monthNum} (${wk})`);
         if (da.dayOfWeek === 0) {
           sundayOffDates.push(`${dayStr}/${monthNum}`);

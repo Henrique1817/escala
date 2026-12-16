@@ -10,7 +10,7 @@ import {
 } from '../types/schedule';
 
 /** Mantém alinhado a DATA_SEED_VERSION em initialData.ts */
-const FOURMED_SEED_VERSION = 10;
+const FOURMED_SEED_VERSION = 11;
 
 /** Workspace slug da FourMed (empresa isolada). */
 export const FOURMED_SLUG = 'fourmed';
@@ -104,9 +104,11 @@ export const FOURMED_STORE: StoreConfig = {
   overtimeHourlyMultiplier: 1.5,
   overtimeSundayMultiplier: 2.0,
   maxOvertimeHoursPerDay: 2,
-  holidays: [],
+  /** Feriados do mês — FourMed não abre em nenhum feriado */
+  holidays: [25],
   closedWeekdays: [0], // domingo fechado; sábado abre 8–12
-  teamWideOffDays: [],
+  /** Todos os feriados = folga coletiva (loja fechada) */
+  teamWideOffDays: [25],
   demandCurve: [
     1.5, 2.8, 4.0, 5.2, 5.5, 5.0, 4.2, 3.8, 4.0, 4.5, 5.0, 5.5, 5.2, 4.0, 2.5,
     1.5,

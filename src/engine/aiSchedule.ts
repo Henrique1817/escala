@@ -15,6 +15,7 @@ import {
   enforceSetorSecondRestSpacing,
   getSecondRestDayPool,
   getWorkedMinutes,
+  resolveSaturdayShift,
   SECOND_REST_SETOR_GAP,
   SATURDAY_WORK_MINUTES,
 } from './scheduleEngine';
@@ -360,16 +361,8 @@ export function applyAiSchedulePlan(
         weekday.lunchEnd = prevShift.lunchEnd;
       }
     }
-    const saturday =
-      emp.current6x1.saturday?.start && emp.current6x1.saturday?.end
-        ? {
-            start: emp.current6x1.saturday.start,
-            lunchStart: emp.current6x1.saturday.lunchStart || '',
-            lunchEnd: emp.current6x1.saturday.lunchEnd || '',
-            end: emp.current6x1.saturday.end,
-          }
-        : buildBandShift(band, store, true, dailyWorkMin);
     const turno = emp.turno ?? turnoFromBand(band);
+    const saturday = resolveSaturdayShift({ ...emp, turno }, store);
 
     return {
       ...emp,
@@ -396,7 +389,7 @@ export function applyAiSchedulePlan(
       optimizedShift5x2: weekday,
       current6x1: {
         ...emp.current6x1,
-        saturday: emp.current6x1.saturday ?? saturday,
+        saturday,
       },
     };
   });
@@ -438,8 +431,13 @@ export function buildAiSchedulePromptPayload(params: {
     false,
     dailyWorkMin
   );
+  const fourMed =
+    store.id === 'fourmed-store-1' || store.id.startsWith('fourmed-');
   const saturdayMorning = buildBandShift('morning', store, true, dailyWorkMin);
-  const saturdayMid = buildBandShift('mid', store, true, dailyWorkMin);
+  // Interativa: intermediário também entra no bloco da tarde (14–20)
+  const saturdayMid = fourMed
+    ? buildBandShift('mid', store, true, dailyWorkMin)
+    : buildBandShift('afternoon', store, true, dailyWorkMin);
   const saturdayAfternoon = buildBandShift(
     'afternoon',
     store,
@@ -534,6 +532,9 @@ export function buildAiSchedulePromptPayload(params: {
         'PROIBIDO: alterar cargo, setor, nome, contrato ou turno cadastrado; inventar ou remover funcionários; devolver IDs que não estão na lista.',
         'Só escolha band (travado ao turnoPreferido), secondRestDay e horários canônicos do turno para os employeeId CLT já existentes.',
         `SÁBADO: jornada de exatamente ${SATURDAY_WORK_MINUTES} min (6h), sem almoço${nineHour ? ' — e nunca é dia de folga' : ''}.`,
+        fourMed
+          ? 'SÁBADO FourMed: plantão único na rotação cadastrada.'
+          : 'SÁBADO/FERIADO Interativa: manhã 08:00–14:00; tarde e intermediário 14:00–20:00. Farmacêutico inverte em relação à semana.',
         'REGRA CRÍTICA: farmacêutico no turno cobre vários cargos ao mesmo tempo (balconista, atendente 1/2, caixa e demais essenciais).',
       ],
       atendente1EmployeeIds: atendente1Ids,
@@ -543,7 +544,9 @@ export function buildAiSchedulePromptPayload(params: {
         turno: 'imutável se turnoPreferido existir',
         employeeList: 'imutável — não adicionar nem remover',
         pjEmployees: 'fora do escopo — não alterar',
-        saturdayHours: 'respeitar 6h cadastradas por pessoa',
+        saturdayHours: fourMed
+          ? 'respeitar 6h cadastradas por pessoa'
+          : 'manhã 08:00–14:00; tarde/intermediário 14:00–20:00',
       },
     },
     month: { year, monthIndex },

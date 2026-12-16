@@ -62,7 +62,9 @@ import {
   enforceSetorSecondRestSpacing,
   getMultiCoverCargoIds,
   getWorkedMinutes,
+  isClosedHolidayDay,
   isFarmaceuticoEmployee,
+  isOpenHolidayDay,
   normalizeRestDays5x2,
   optimizeSchedule,
   resolveSaturdayShift,
@@ -92,6 +94,11 @@ import {
   QuickPjCoverRequest,
 } from './components/QuickPjCoverModal';
 import { VacationAnnualView } from './components/VacationAnnualView';
+
+const INTERATIVA_FARMA_WEEKDAY = {
+  manha: { start: '08:00', lunchStart: '', lunchEnd: '', end: '18:00' },
+  tarde: { start: '12:30', lunchStart: '', lunchEnd: '', end: '21:00' },
+} as const;
 
 const STORAGE_KEY = `simulador_escala_5x2_v${DATA_SEED_VERSION}`;
 const LEGACY_STORAGE_KEYS = [
@@ -177,6 +184,12 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
   // Migração de horários Interativa — não aplicar na FourMed
   const stores = baseStores.map((st) => {
     if (st.id === FOURMED_STORE.id || st.id.startsWith('fourmed-')) {
+      const holidays = Array.from(
+        new Set([
+          ...(st.holidays?.length ? st.holidays : FOURMED_STORE.holidays),
+          ...FOURMED_STORE.holidays,
+        ])
+      ).sort((a, b) => a - b);
       return {
         ...st,
         openTime: FOURMED_STORE.openTime,
@@ -191,6 +204,9 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
             ? st.saturdayRotationEmployeeIds
             : FOURMED_STORE.saturdayRotationEmployeeIds,
         closedWeekdays: st.closedWeekdays ?? [0],
+        holidays,
+        // FourMed: todo feriado fecha a loja (não conta horas)
+        teamWideOffDays: holidays,
       };
     }
     return {
@@ -202,6 +218,9 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
           : (st.saturdayOpenTime ?? '08:00'),
       saturdayCloseTime: st.saturdayCloseTime ?? '20:00',
       closedWeekdays: st.closedWeekdays ?? [0],
+      holidays: st.holidays?.length ? st.holidays : [25],
+      // Interativa fecha no Natal; Ano Novo é fechado pelo motor em janeiro
+      teamWideOffDays: st.teamWideOffDays ?? [25],
     };
   });
   const activeStoreId =
@@ -282,7 +301,7 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     };
 
     // FourMed CLT: garante 8h24 + 1h36 (e B 09–19); preserva almoço já válido
-    if (!(e.contractType === 'PJ' && e.pjNoFixedSchedule)) {
+    if (isFourMedWorkspace && !(e.contractType === 'PJ' && e.pjNoFixedSchedule)) {
       const sat = e.current6x1?.saturday;
       const satOk =
         sat?.start &&
@@ -316,6 +335,36 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
           saturday: satOk
             ? sat
             : resolveSaturdayShift({ ...e, turno }, store),
+        };
+      }
+    } else if (!isFourMedWorkspace) {
+      // Interativa: sábado/feriado fixo 08–14 (manhã) ou 14–20 (tarde/intermediário)
+      const isFarma = isFarmaceuticoEmployee(e, cargos);
+      if (isFarma) {
+        const morning = (e.turno ?? turno) !== 'tarde';
+        const weekday = morning
+          ? INTERATIVA_FARMA_WEEKDAY.manha
+          : INTERATIVA_FARMA_WEEKDAY.tarde;
+        next.turno = morning ? 'manha' : 'tarde';
+        next.pjNoFixedSchedule = false;
+        next.restDays5x2 = [0, 0];
+        next.restMode = 'fixa';
+        next.pjAvailability = morning
+          ? 'Manhã · Seg–Sex 08:00–18:00 · Sáb/feriado 14:00–20:00'
+          : 'Tarde · Seg–Sex 12:30–21:00 · Sáb/feriado 08:00–14:00';
+        next.current6x1 = {
+          ...e.current6x1,
+          ...weekday,
+          saturday: resolveSaturdayShift(
+            { ...e, turno: next.turno, current6x1: { ...e.current6x1, ...weekday } },
+            store
+          ),
+        };
+        next.optimizedShift5x2 = { ...weekday };
+      } else {
+        next.current6x1 = {
+          ...e.current6x1,
+          saturday: resolveSaturdayShift({ ...e, turno }, store),
         };
       }
     }
@@ -355,7 +404,20 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       }
       if (Object.keys(cleaned).length > 0) overrides[empId] = cleaned;
     } else {
-      overrides[empId] = days;
+      const emp = spaced.find((x) => x.id === empId);
+      // Farmacêutico Interativa: horário fixo do cadastro; mantém só férias
+      if (emp && isFarmaceuticoEmployee(emp, cargos)) {
+        const cleaned: typeof days = {};
+        for (const [dayKey, ov] of Object.entries(days)) {
+          if (!ov) continue;
+          if (isVacationLockedOverride(ov)) {
+            cleaned[Number(dayKey)] = ov;
+          }
+        }
+        if (Object.keys(cleaned).length > 0) overrides[empId] = cleaned;
+      } else {
+        overrides[empId] = days;
+      }
     }
   }
 
@@ -766,6 +828,19 @@ export default function App() {
       const next = prev.map((e) => {
         const isFarma = isFarmaceuticoEmployee(e, cargos);
 
+        // Farmacêutico: horário próprio (não estica para 9h / 8h24)
+        if (isFarma) {
+          if (e.restDays5x2[0] === 0 && e.restDays5x2[1] === 0 && e.restMode === 'fixa') {
+            return e;
+          }
+          changed = true;
+          return {
+            ...e,
+            restDays5x2: [0, 0] as [number, number],
+            restMode: 'fixa' as const,
+          };
+        }
+
         // PJ flexível: só normaliza folga; farmacêutico permanece sem 2ª folga
         if (e.contractType === 'PJ' && e.pjNoFixedSchedule) {
           if (isFarma) {
@@ -853,7 +928,9 @@ export default function App() {
           if (!ov?.customShift) continue;
           const dow = new Date(year, monthIndex, day).getDay();
           const isSatOrHol =
-            dow === 6 || (store.holidays ?? []).includes(day);
+            dow === 6 ||
+            isOpenHolidayDay(store, monthIndex, day) ||
+            isClosedHolidayDay(store, monthIndex, day);
           if (isSatOrHol) continue;
           const worked = getWorkedMinutes(ov.customShift);
           if (Math.abs(worked - targetMin) <= 5) continue;
@@ -1519,6 +1596,7 @@ export default function App() {
             cargos={cargos}
             setores={setores}
             employees={storeEmployees}
+            vacationPeriods={vacationPeriods}
             selectedSetorId={selectedSetorId}
             selectedEmployeeId={selectedEmployeeId}
             onSelectEmployee={setSelectedEmployeeId}

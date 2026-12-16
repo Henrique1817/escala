@@ -166,14 +166,15 @@ export interface StoreConfig {
   overtimeSundayMultiplier?: number; // ex: 2.0 (100%)
   maxOvertimeHoursPerDay?: number; // ex: 2
   /**
-   * Feriados do mês (ex: [25]). Em geral a loja trabalha (horário de sábado).
-   * Exceção fixa: dia 25 (Natal) = folga coletiva de todos; naquela semana a 2ª folga é o 25.
+   * Feriados do mês (ex: [25]).
+   * Farmácia: loja costuma abrir (horário de sábado), salvo dias em teamWideOffDays.
+   * FourMed: todos os feriados também vão em teamWideOffDays (loja fechada).
    */
   holidays: number[];
   /** Dias da semana em que a loja não abre (0=Dom … 6=Sáb). Padrão: [0] */
   closedWeekdays?: number[];
   /**
-   * Dias do mês com folga coletiva (loja fechada para a equipe).
+   * Dias do mês com folga coletiva (loja fechada; 0h no total mensal).
    * Se omitido: legado — dia 25 é coletivo somente se estiver em `holidays`.
    */
   teamWideOffDays?: number[];
