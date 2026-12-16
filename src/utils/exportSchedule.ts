@@ -281,10 +281,6 @@ function buildEmployeeDayCells(params: {
         if (sched.absenceReason === 'ferias') {
           return `<td class="cell-ferias${sunClass}"><span class="badge-ferias">FÉRIAS</span></td>`;
         }
-        if (da.isHoliday) {
-          // Feriado: exibe FOLGA na matriz sem entrar na contagem de folgas nem nas horas
-          return `<td class="cell-off cell-sun"><span class="badge-off">FOLGA</span></td>`;
-        }
         offDates.push(`${dayStr}/${monthNum} (${wk})`);
         return `<td class="cell-off${sunClass}"><span class="badge-off">FOLGA</span></td>`;
       }
@@ -1618,7 +1614,6 @@ export function exportScheduleToCsv(params: {
       if (!sched) return '-';
       if (sched.isOff) {
         if (sched.absenceReason === 'ferias') return 'FÉRIAS';
-        if (da.isHoliday) return 'FERIADO';
         offDates.push(`${dayStr}/${monthNum} (${wk})`);
         if (da.dayOfWeek === 0) {
           sundayOffDates.push(`${dayStr}/${monthNum}`);
