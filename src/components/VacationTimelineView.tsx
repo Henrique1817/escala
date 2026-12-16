@@ -640,14 +640,20 @@ export const VacationTimelineView: React.FC<Props> = ({
                         left: `${c.leftPct}%`,
                         width: `${c.widthPct}%`,
                       }}
-                      className={`absolute inset-y-0 flex flex-col items-center justify-center border-r border-slate-200/80 text-[11px] font-semibold select-none ${
+                      className={`absolute inset-y-0 flex flex-col items-center justify-center text-[11px] font-semibold select-none ${
+                        zoom === 'month'
+                          ? 'border-r border-slate-200/80'
+                          : 'border-r-2 border-slate-300/90'
+                      } ${
                         zoom !== 'month' ? 'cursor-pointer hover:bg-blue-50/60' : ''
                       } ${
                         c.isWeekend
                           ? 'bg-slate-100/80 text-slate-400'
                           : isAvoid
-                            ? 'bg-amber-50/50 text-amber-900'
-                            : 'text-slate-700'
+                            ? 'bg-amber-50/60 text-amber-900'
+                            : zoom !== 'month' && c.monthIndex % 2 === 1
+                              ? 'bg-slate-100/70 text-slate-800'
+                              : 'bg-slate-50/90 text-slate-800'
                       }`}
                     >
                       {zoom !== 'month' && isPriority && (
@@ -744,7 +750,15 @@ export const VacationTimelineView: React.FC<Props> = ({
                             <div
                               key={c.key}
                               style={{ left: `${c.leftPct}%`, width: `${c.widthPct}%` }}
-                              className="absolute inset-y-0 flex items-center justify-center border-r border-slate-200/50 text-[10px] font-semibold"
+                              className={`absolute inset-y-0 flex items-center justify-center text-[10px] font-semibold ${
+                                zoom === 'month'
+                                  ? 'border-r border-slate-200/60'
+                                  : 'border-r-2 border-slate-300/80'
+                              } ${
+                                zoom !== 'month' && c.monthIndex % 2 === 1
+                                  ? 'bg-slate-100/50'
+                                  : ''
+                              }`}
                             >
                               {count > 0 && (
                                 <span
@@ -872,17 +886,19 @@ export const VacationTimelineView: React.FC<Props> = ({
                                 onClick={(e) => handleTrackClick(e, emp.id)}
                                 className="relative h-10 cursor-crosshair overflow-hidden"
                               >
-                                {/* Linhas de grade de fundo */}
+                                {/* Fundo alternado das colunas */}
                                 {columns.map((c) => (
                                   <div
                                     key={c.key}
                                     style={{ left: `${c.leftPct}%`, width: `${c.widthPct}%` }}
-                                    className={`pointer-events-none absolute inset-y-0 border-r border-slate-100 ${
+                                    className={`pointer-events-none absolute inset-y-0 ${
                                       c.isWeekend
-                                        ? 'bg-slate-50/80'
+                                        ? 'bg-slate-100/70 border-r border-slate-200/70'
                                         : avoidMonthsSet.has(c.monthIndex)
-                                          ? 'bg-amber-50/20'
-                                          : ''
+                                          ? 'bg-amber-50/35'
+                                          : zoom !== 'month' && c.monthIndex % 2 === 1
+                                            ? 'bg-slate-50/70'
+                                            : ''
                                     }`}
                                   />
                                 ))}
@@ -890,7 +906,7 @@ export const VacationTimelineView: React.FC<Props> = ({
                                 {/* Área bloqueada antes do início do concessivo */}
                                 {earliest && earliest > rangeStart && (
                                   <div
-                                    className="pointer-events-none absolute inset-y-0 left-0 bg-[repeating-linear-gradient(45deg,#f1f5f9_0_4px,#ffffff_4px_8px)] opacity-75"
+                                    className="pointer-events-none absolute inset-y-0 left-0 bg-[repeating-linear-gradient(45deg,#e2e8f0_0_4px,#f8fafc_4px_8px)] opacity-60"
                                     style={{
                                       width: `${Math.min(100, Math.max(0, posPct(earliest)))}%`,
                                     }}
@@ -902,7 +918,7 @@ export const VacationTimelineView: React.FC<Props> = ({
                                 {deadline && deadline < rangeEnd && (
                                   <>
                                     <div
-                                      className="pointer-events-none absolute inset-y-0 right-0 bg-[repeating-linear-gradient(45deg,#ffe4e6_0_4px,#fff1f2_4px_8px)] opacity-70"
+                                      className="pointer-events-none absolute inset-y-0 right-0 bg-[repeating-linear-gradient(45deg,#fecdd3_0_4px,#fff1f2_4px_8px)] opacity-55"
                                       style={{
                                         left: `${Math.max(0, Math.min(100, posPct(addDays(deadline, 1))))}%`,
                                       }}
@@ -918,6 +934,23 @@ export const VacationTimelineView: React.FC<Props> = ({
                                     )}
                                   </>
                                 )}
+
+                                {/* Linhas divisórias nítidas dos meses/dias (acima do hachurado) */}
+                                {columns.map((c) => (
+                                  <div
+                                    key={`div-${c.key}`}
+                                    style={{ left: `${c.leftPct}%`, width: `${c.widthPct}%` }}
+                                    className={`pointer-events-none absolute inset-y-0 z-[5] ${
+                                      zoom === 'month'
+                                        ? 'border-r border-slate-200/70'
+                                        : 'border-r-2 border-slate-300/85'
+                                    }`}
+                                  >
+                                    {zoom === 'quarter' && (
+                                      <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-slate-200/90" />
+                                    )}
+                                  </div>
+                                ))}
 
                                 {/* Barras de férias da pessoa */}
                                 {visiblePeriods.map((p) => {
