@@ -282,8 +282,8 @@ function buildEmployeeDayCells(params: {
           return `<td class="cell-ferias${sunClass}"><span class="badge-ferias">FÉRIAS</span></td>`;
         }
         if (da.isHoliday) {
-          // Feriado: não entra na lista de folgas nem nas horas
-          return `<td class="cell-off cell-sun"><span class="badge-feriado">FERIADO</span></td>`;
+          // Feriado: exibe FOLGA na matriz sem entrar na contagem de folgas nem nas horas
+          return `<td class="cell-off cell-sun"><span class="badge-off">FOLGA</span></td>`;
         }
         offDates.push(`${dayStr}/${monthNum} (${wk})`);
         return `<td class="cell-off${sunClass}"><span class="badge-off">FOLGA</span></td>`;

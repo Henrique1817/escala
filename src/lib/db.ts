@@ -61,6 +61,7 @@ function storeRow(s: StoreConfig, workspaceId: string) {
     holidays: s.holidays ?? [25],
     closed_weekdays: s.closedWeekdays ?? [0],
     demand_curve: s.demandCurve ?? [],
+    vacation_rules: s.vacationRules ?? null,
   };
 }
 
@@ -324,6 +325,9 @@ async function upsertNormalizedTables(
         pj_can_cover_cargo_ids: e.pjCanCoverCargoIds ?? [],
         is_simulated_hire: e.isSimulatedHire ?? false,
         allow_overtime: e.allowOvertime ?? null,
+        admission_date: e.admissionDate ?? null,
+        vacation_accruals: e.vacationAccruals ?? [],
+        vacation_prefs: e.vacationPrefs ?? null,
         sort_order: i,
       }))
     );
@@ -342,6 +346,7 @@ async function upsertNormalizedTables(
         parcel: v.parcel ?? null,
         status: v.status,
         notes: v.notes ?? null,
+        accrual_id: v.accrualId ?? null,
       }))
     );
   }

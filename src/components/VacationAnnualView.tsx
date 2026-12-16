@@ -1,63 +1,206 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CalendarPlus,
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
   Cargo,
   Employee,
+  Setor,
   StoreConfig,
   VacationPeriod,
 } from '../types/schedule';
 import {
-  makeVacationPeriod,
-  rangesOverlap,
-  validateVacationPeriod,
-} from '../domain/vacations';
+  MoveBounds,
+  accrualStatuses,
+  addDays,
+  clampStart,
+  conflictDays,
+  diffDays,
+  formatBr,
+  holidayOn,
+  monthShort,
+  moveBounds,
+  primaryAccrualStatus,
+  resolvePeriodAccruals,
+} from '../domain/vacationRules';
+import { makeVacationPeriod } from '../domain/vacations';
+import { findEmployeeForKey, planForStore } from '../data/vacationReports';
 import { MONTH_NAMES } from '../utils/time';
-import { personColor, personStripeBackground } from '../utils/personColors';
+import { personColor } from '../utils/personColors';
+import {
+  VacationEditorModal,
+  VacationEditorTarget,
+} from './VacationEditorModal';
 
 interface VacationAnnualViewProps {
   year: number;
   store: StoreConfig;
   employees: Employee[];
   cargos: Cargo[];
+  setores: Setor[];
   vacationPeriods: VacationPeriod[];
   onChangeVacations: (periods: VacationPeriod[]) => void;
 }
+
+const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
 function daysInMonth(year: number, monthIndex: number): number {
   return new Date(year, monthIndex + 1, 0).getDate();
 }
 
-function iso(year: number, monthIndex: number, day: number): string {
+function isoOf(year: number, monthIndex: number, day: number): string {
   return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function formatBr(isoDate: string): string {
-  const [y, m, d] = isoDate.split('-');
-  return `${d}/${m}/${y}`;
+function shortName(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length <= 1) return parts[0] ?? '';
+  return `${parts[0]} ${parts[1][0]}.`;
 }
 
-function monthOverlaps(
-  period: VacationPeriod,
-  year: number,
-  monthIndex: number
-): boolean {
-  const start = iso(year, monthIndex, 1);
-  const end = iso(year, monthIndex, daysInMonth(year, monthIndex));
-  return period.startDate <= end && period.endDate >= start;
+interface WeekCell {
+  iso: string | null;
+  day: number | null;
 }
+
+function buildMonthWeeks(year: number, monthIndex: number): WeekCell[][] {
+  const firstDow = new Date(year, monthIndex, 1).getDay();
+  const dim = daysInMonth(year, monthIndex);
+  const cells: WeekCell[] = [];
+  for (let i = 0; i < firstDow; i++) cells.push({ iso: null, day: null });
+  for (let d = 1; d <= dim; d++) {
+    cells.push({ iso: isoOf(year, monthIndex, d), day: d });
+  }
+  while (cells.length % 7 !== 0) cells.push({ iso: null, day: null });
+  const weeks: WeekCell[][] = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    weeks.push(cells.slice(i, i + 7));
+  }
+  return weeks;
+}
+
+interface WeekSegment {
+  period: VacationPeriod;
+  startCol: number;
+  spanCols: number;
+  isStart: boolean;
+  isEnd: boolean;
+  track: number;
+  startIso: string;
+}
+
+function layoutWeekSegments(
+  week: WeekCell[],
+  periods: VacationPeriod[]
+): { segments: WeekSegment[]; trackCount: number } {
+  const validCells = week
+    .map((c, col) => ({ col, iso: c.iso }))
+    .filter((x): x is { col: number; iso: string } => x.iso !== null);
+  if (!validCells.length) return { segments: [], trackCount: 0 };
+
+  const wStart = validCells[0].iso;
+  const wEnd = validCells[validCells.length - 1].iso;
+
+  const overlapping = periods
+    .filter((p) => p.startDate <= wEnd && p.endDate >= wStart)
+    .sort(
+      (a, b) =>
+        a.startDate.localeCompare(b.startDate) ||
+        a.employeeId.localeCompare(b.employeeId)
+    );
+
+  const trackEndCols: number[] = [];
+  const segments: WeekSegment[] = [];
+
+  for (const p of overlapping) {
+    const first = validCells.find((c) => c.iso >= p.startDate);
+    const last = [...validCells].reverse().find((c) => c.iso <= p.endDate);
+    if (!first || !last || last.col < first.col) continue;
+
+    let track = trackEndCols.findIndex((endCol) => endCol < first.col);
+    if (track === -1) {
+      track = trackEndCols.length;
+      trackEndCols.push(last.col);
+    } else {
+      trackEndCols[track] = last.col;
+    }
+
+    segments.push({
+      period: p,
+      startCol: first.col,
+      spanCols: last.col - first.col + 1,
+      isStart: p.startDate === first.iso,
+      isEnd: p.endDate === last.iso,
+      track,
+      startIso: first.iso,
+    });
+  }
+
+  return { segments, trackCount: trackEndCols.length };
+}
+
+interface DragState {
+  periodId: string;
+  employeeId: string;
+  employeeName: string;
+  days: number;
+  originStart: string;
+  grabOffsetDays: number;
+  currentStart: string;
+  blocked: string | null;
+  bounds: MoveBounds;
+  moved: boolean;
+  startX: number;
+  startY: number;
+}
+
+type RosterFilter = 'all' | '2027' | 'pending';
 
 export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
   year,
   store,
   employees,
   cargos,
+  setores,
   vacationPeriods,
   onChangeVacations,
 }) => {
-  const maxPerCargo = store.maxSimultaneousVacationsPerCargo ?? 1;
-  const [empId, setEmpId] = useState(employees[0]?.id ?? '');
-  const [startDate, setStartDate] = useState(`${year}-01-15`);
-  const [endDate, setEndDate] = useState(`${year}-01-24`);
-  const [error, setError] = useState<string | null>(null);
+  // Default to 2027 when the current schedule year is 2026 (2027 is the main planning year)
+  const [displayYear, setDisplayYear] = useState<number>(
+    year < 2027 ? 2027 : year
+  );
+  const [editorTarget, setEditorTarget] = useState<VacationEditorTarget | null>(
+    null
+  );
+  const [focusedEmpId, setFocusedEmpId] = useState<string | null>(null);
+  const [rosterOpen, setRosterOpen] = useState(true);
+  const [rosterQuery, setRosterQuery] = useState('');
+  const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const [toast, setToast] = useState<{
+    tone: 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+
+  useEffect(() => {
+    dragRef.current = drag;
+  }, [drag]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
   const storePeriods = useMemo(
     () =>
@@ -67,8 +210,19 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
     [vacationPeriods, store.id]
   );
 
-  const employeeName = (employeeId: string) =>
-    employees.find((e) => e.id === employeeId)?.name ?? employeeId;
+  // Periods with live drag preview applied
+  const renderedPeriods = useMemo(() => {
+    if (!drag || !drag.moved) return storePeriods;
+    return storePeriods.map((p) =>
+      p.id === drag.periodId
+        ? {
+            ...p,
+            startDate: drag.currentStart,
+            endDate: addDays(drag.currentStart, drag.days - 1),
+          }
+        : p
+    );
+  }, [storePeriods, drag]);
 
   const rosterIds = useMemo(() => {
     const ids = new Set(employees.map((e) => e.id));
@@ -76,352 +230,1054 @@ export const VacationAnnualView: React.FC<VacationAnnualViewProps> = ({
     return [...ids];
   }, [employees, storePeriods]);
 
-  const riskByDay = useMemo(() => {
-    const map: Record<
-      string,
-      {
-        count: number;
-        byCargo: Record<string, number>;
-        people: {
-          employeeId: string;
-          name: string;
-          startDate: string;
-          endDate: string;
-          days: number;
-        }[];
+  const empById = useMemo(
+    () => new Map(employees.map((e) => [e.id, e])),
+    [employees]
+  );
+
+  const setorById = useMemo(
+    () => new Map(setores.map((s) => [s.id, s])),
+    [setores]
+  );
+
+  const yearStart = `${displayYear}-01-01`;
+  const yearEnd = `${displayYear}-12-31`;
+
+  const conflictsByDay = useMemo(
+    () =>
+      conflictDays(
+        store,
+        employees,
+        cargos,
+        renderedPeriods,
+        yearStart,
+        yearEnd
+      ),
+    [store, employees, cargos, renderedPeriods, yearStart, yearEnd]
+  );
+
+  const employeeRows = useMemo(() => {
+    const refIso = `${displayYear}-01-01`;
+    return employees
+      .map((emp) => {
+        const statuses = accrualStatuses(emp, storePeriods);
+        const primary = primaryAccrualStatus(statuses, refIso);
+        const myPeriods = storePeriods
+          .filter((p) => p.employeeId === emp.id)
+          .sort((a, b) => a.startDate.localeCompare(b.startDate));
+        const has2027Limit = statuses.some((s) =>
+          s.accrual.limitDate.startsWith(String(displayYear))
+        );
+        const groupNames = (store.vacationRules?.groups ?? [])
+          .filter((g) => g.employeeIds.includes(emp.id))
+          .map((g) => g.name);
+        return {
+          emp,
+          statuses,
+          primary,
+          myPeriods,
+          has2027Limit,
+          groupNames,
+          setor: setorById.get(emp.setorId),
+        };
+      })
+      .sort((a, b) => {
+        const da = a.primary?.deadline ?? '9999-12-31';
+        const db = b.primary?.deadline ?? '9999-12-31';
+        return da.localeCompare(db) || a.emp.name.localeCompare(b.emp.name);
+      });
+  }, [employees, storePeriods, displayYear, store.vacationRules, setorById]);
+
+  const filteredRows = useMemo(() => {
+    const q = rosterQuery.trim().toLowerCase();
+    return employeeRows.filter((r) => {
+      if (q) {
+        const hay = `${r.emp.name} ${r.setor?.name ?? ''} ${r.groupNames.join(' ')} ${(r.emp.vacationPrefs?.tags ?? []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
-    > = {};
-    for (let m = 0; m < 12; m++) {
-      const dim = daysInMonth(year, m);
-      for (let d = 1; d <= dim; d++) {
-        const key = iso(year, m, d);
-        const onVac = storePeriods
-          .filter((p) => p.startDate <= key && key <= p.endDate)
-          .sort((a, b) => a.employeeId.localeCompare(b.employeeId));
-        const byCargo: Record<string, number> = {};
-        const people: {
-          employeeId: string;
-          name: string;
-          startDate: string;
-          endDate: string;
-          days: number;
-        }[] = [];
-        for (const p of onVac) {
-          const emp = employees.find((e) => e.id === p.employeeId);
-          if (emp) byCargo[emp.cargoId] = (byCargo[emp.cargoId] ?? 0) + 1;
-          people.push({
-            employeeId: p.employeeId,
-            name: emp?.name ?? p.employeeId,
-            startDate: p.startDate,
-            endDate: p.endDate,
-            days: p.days,
-          });
-        }
-        map[key] = { count: onVac.length, byCargo, people };
+      if (rosterFilter === '2027') {
+        return r.has2027Limit || r.myPeriods.some((p) => p.startDate.startsWith(String(displayYear)));
       }
+      if (rosterFilter === 'pending') {
+        return (r.primary?.remaining ?? 0) > 0;
+      }
+      return true;
+    });
+  }, [employeeRows, rosterQuery, rosterFilter, displayYear]);
+
+  // Active highlight bounds (either currently dragging or focused collaborator)
+  const activeBounds = useMemo((): {
+    employeeId: string;
+    deadline: string | null;
+    earliest: string | null;
+  } | null => {
+    if (drag) {
+      return {
+        employeeId: drag.employeeId,
+        deadline: drag.bounds.deadline,
+        earliest: drag.bounds.earliest,
+      };
     }
-    return map;
-  }, [storePeriods, employees, year]);
-
-  const wouldViolate = (start: string, end: string, employeeId: string) => {
-    const emp = employees.find((e) => e.id === employeeId);
-    if (!emp) return 'Funcionário inválido.';
-    const cargo = cargos.find((c) => c.id === emp.cargoId);
-    if (!cargo?.requiredWhileOpen) return null;
-
-    const cur = new Date(start + 'T12:00:00');
-    const last = new Date(end + 'T12:00:00');
-    while (cur <= last) {
-      const key = cur.toISOString().slice(0, 10);
-      const sameCargo = storePeriods.filter((p) => {
-        if (p.employeeId === employeeId) return false;
-        if (!(p.startDate <= key && key <= p.endDate)) return false;
-        const other = employees.find((e) => e.id === p.employeeId);
-        return other?.cargoId === emp.cargoId;
-      }).length;
-      if (sameCargo + 1 > maxPerCargo) {
-        return `Violaria mínimo: ${cargo.name} com ${sameCargo + 1} em férias em ${key} (máx. ${maxPerCargo}).`;
+    if (focusedEmpId) {
+      const row = employeeRows.find((r) => r.emp.id === focusedEmpId);
+      if (row?.primary) {
+        return {
+          employeeId: focusedEmpId,
+          deadline: row.primary.deadline,
+          earliest: row.primary.earliest,
+        };
       }
-      cur.setDate(cur.getDate() + 1);
     }
     return null;
-  };
+  }, [drag, focusedEmpId, employeeRows]);
 
-  const handleAdd = () => {
-    if (!empId) {
-      setError('Selecione um colaborador.');
-      return;
-    }
-    const draft = makeVacationPeriod({
-      employeeId: empId,
-      storeId: store.id,
-      startDate,
-      endDate,
-      status: 'confirmado',
-    });
-    const overlap = validateVacationPeriod(draft, vacationPeriods);
-    if (overlap) {
-      setError(overlap);
-      return;
-    }
-    const rule = wouldViolate(startDate, endDate, empId);
-    if (rule) {
-      setError(rule);
-      return;
-    }
-    setError(null);
-    onChangeVacations([...vacationPeriods, draft]);
-  };
+  // Global pointer listeners while dragging a snake block
+  useEffect(() => {
+    if (!drag) return;
 
-  const handleCancel = (id: string) => {
-    onChangeVacations(
-      vacationPeriods.map((p) =>
-        p.id === id ? { ...p, status: 'cancelado' as const } : p
-      )
-    );
-  };
+    const handleMove = (e: PointerEvent) => {
+      const cur = dragRef.current;
+      if (!cur) return;
+      const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY);
+      const moved = cur.moved || dist >= 5;
 
-  const suggestWindow = () => {
-    if (!empId) return;
-    const emp = employees.find((e) => e.id === empId);
-    if (!emp) return;
-    for (let m = 0; m < 12; m++) {
-      const dim = daysInMonth(year, m);
-      for (let d = 1; d <= dim - 9; d++) {
-        const s = iso(year, m, d);
-        const e = iso(year, m, d + 9);
-        if (
-          storePeriods.some(
-            (p) =>
-              p.employeeId === empId &&
-              rangesOverlap(s, e, p.startDate, p.endDate)
-          )
-        ) {
-          continue;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const cell = el?.closest?.('[data-iso-day]') as HTMLElement | null;
+      const hoveredIso = cell?.getAttribute('data-iso-day');
+      if (!hoveredIso) {
+        if (moved !== cur.moved) {
+          setDrag((prev) => (prev ? { ...prev, moved } : null));
         }
-        if (!wouldViolate(s, e, empId) && !validateVacationPeriod(
-          { id: 'tmp', employeeId: empId, startDate: s, endDate: e, status: 'confirmado' },
-          vacationPeriods
-        )) {
-          setStartDate(s);
-          setEndDate(e);
-          setError(null);
-          return;
-        }
+        return;
       }
-    }
-    setError('Não achei janela de 10 dias sem violar mínimos neste ano.');
+
+      const proposed = addDays(hoveredIso, -cur.grabOffsetDays);
+      const clamped = clampStart(proposed, cur.bounds);
+
+      if (
+        moved !== cur.moved ||
+        clamped.start !== cur.currentStart ||
+        clamped.blocked !== cur.blocked
+      ) {
+        setDrag((prev) =>
+          prev
+            ? {
+                ...prev,
+                moved,
+                currentStart: clamped.start,
+                blocked: clamped.blocked,
+              }
+            : null
+        );
+      }
+    };
+
+    const handleUp = () => {
+      const cur = dragRef.current;
+      setDrag(null);
+      if (!cur) return;
+
+      if (!cur.moved) {
+        setEditorTarget({ mode: 'edit', periodId: cur.periodId });
+        return;
+      }
+
+      if (cur.currentStart !== cur.originStart) {
+        const newEnd = addDays(cur.currentStart, cur.days - 1);
+        onChangeVacations(
+          vacationPeriods.map((p) =>
+            p.id === cur.periodId
+              ? { ...p, startDate: cur.currentStart, endDate: newEnd }
+              : p
+          )
+        );
+        if (cur.blocked) {
+          setToast({ tone: 'error', text: `${cur.employeeName}: ${cur.blocked}` });
+        } else {
+          setToast({
+            tone: 'info',
+            text: `${cur.employeeName} movido para ${formatBr(cur.currentStart)} → ${formatBr(newEnd)}`,
+          });
+        }
+      } else if (cur.blocked) {
+        setToast({ tone: 'error', text: `${cur.employeeName}: ${cur.blocked}` });
+      }
+    };
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrag(null);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [Boolean(drag), onChangeVacations, vacationPeriods]);
+
+  const startDrag = (
+    e: React.PointerEvent,
+    seg: WeekSegment
+  ) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const p = seg.period;
+    const emp = empById.get(p.employeeId);
+    const accrualMap = emp
+      ? resolvePeriodAccruals(emp, storePeriods)
+      : new Map<string, string | null>();
+    const accId = p.accrualId ?? accrualMap.get(p.id) ?? undefined;
+    const accrual = emp?.vacationAccruals?.find((a) => a.id === accId);
+    const bounds = moveBounds(emp, p, accrual, storePeriods);
+
+    // Figure out which day inside the segment the pointer landed on
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const ratio = rect.width > 0 ? Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width)) : 0;
+    const colInSeg = Math.floor(ratio * seg.spanCols);
+    const clickedIso = addDays(seg.startIso, colInSeg);
+    const grabOffsetDays = Math.max(0, Math.min(p.days - 1, diffDays(p.startDate, clickedIso)));
+
+    setDrag({
+      periodId: p.id,
+      employeeId: p.employeeId,
+      employeeName: emp?.name ?? p.employeeId,
+      days: p.days,
+      originStart: p.startDate,
+      grabOffsetDays,
+      currentStart: p.startDate,
+      blocked: null,
+      bounds,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+    });
   };
+
+  const handleSavePeriod = (saved: VacationPeriod) => {
+    const exists = vacationPeriods.some((p) => p.id === saved.id);
+    const next = exists
+      ? vacationPeriods.map((p) => (p.id === saved.id ? saved : p))
+      : [...vacationPeriods, saved];
+    onChangeVacations(next);
+    setEditorTarget(null);
+  };
+
+  const handleDeletePeriod = (periodId: string) => {
+    onChangeVacations(vacationPeriods.filter((p) => p.id !== periodId));
+    setEditorTarget(null);
+  };
+
+  const handleApplyPlan2027 = () => {
+    const plan = planForStore(store.id, 2027);
+    if (!plan.length) return;
+
+    const existing2027 = storePeriods.filter(
+      (p) => p.startDate >= '2027-01-01' && p.startDate <= '2028-01-31'
+    );
+    if (
+      existing2027.length > 0 &&
+      !window.confirm(
+        `Já existem ${existing2027.length} bloco(s) em 2027. Deseja substituir pela proposta aprovada de 2027 (como planejado)?`
+      )
+    ) {
+      return;
+    }
+
+    const kept = vacationPeriods.filter(
+      (p) =>
+        p.storeId !== store.id ||
+        p.startDate < '2027-01-01' ||
+        p.startDate > '2028-01-31'
+    );
+
+    const created: VacationPeriod[] = [];
+    for (const block of plan) {
+      const emp = findEmployeeForKey(employees, block.employeeId, block.nameKey);
+      if (!emp) continue;
+      created.push(
+        makeVacationPeriod({
+          employeeId: emp.id,
+          storeId: store.id,
+          startDate: block.startDate,
+          endDate: block.endDate,
+          status: 'planejado',
+          notes: 'Proposta 2027 aprovada',
+        })
+      );
+    }
+    onChangeVacations([...kept, ...created]);
+    setDisplayYear(2027);
+    setToast({
+      tone: 'info',
+      text: `${created.length} blocos de férias da proposta 2027 aplicados como planejado.`,
+    });
+  };
+
+  const avoidMonthsSet = useMemo(
+    () => new Set(store.vacationRules?.avoidMonths ?? []),
+    [store.vacationRules]
+  );
+
+  const countInYear = useMemo(
+    () =>
+      storePeriods.filter(
+        (p) => p.startDate <= yearEnd && p.endDate >= yearStart
+      ).length,
+    [storePeriods, yearStart, yearEnd]
+  );
+
+  const pendingCount = useMemo(
+    () => employeeRows.filter((r) => (r.primary?.remaining ?? 0) > 0).length,
+    [employeeRows]
+  );
+
+  const planAvailable = planForStore(store.id, 2027).length > 0;
 
   return (
-    <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-end gap-3 justify-between">
+    <div className={`space-y-4 ${drag?.moved ? 'select-none cursor-grabbing' : ''}`}>
+      {/* Barra superior */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Distribuição anual de férias — {year}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {store.name} · máx. {maxPerCargo} do mesmo cargo obrigatório em
-              férias no mesmo dia
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                Férias {displayYear} · {store.name}
+              </h2>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                {countInYear} bloco(s) em {displayYear}
+              </span>
+              {pendingCount > 0 && (
+                <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                  {pendingCount} com saldo pendente
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Clique em qualquer dia para agendar · Arraste qualquer bloquinho no calendário para mover (barrado na data limite)
             </p>
+            {/* Regras ativas da loja */}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {store.vacationRules?.maxSimultaneousTotal && (
+                <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                  Máx. {store.vacationRules.maxSimultaneousTotal} de férias por vez
+                </span>
+              )}
+              {(store.vacationRules?.groups ?? []).map((g) => (
+                <span
+                  key={g.id}
+                  className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700"
+                >
+                  {g.name}: {g.minGapDays}d livres entre colegas
+                </span>
+              ))}
+              {store.vacationRules?.avoidMonths?.length ? (
+                <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  Evitar: {store.vacationRules.avoidMonths.map(monthShort).join('/')}
+                </span>
+              ) : null}
+              {store.vacationRules?.reportDate && (
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                  Relatório base: {formatBr(store.vacationRules.reportDate)}
+                </span>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2 items-end">
-            <label className="text-xs text-slate-600">
-              Colaborador
-              <select
-                className="mt-1 block border border-slate-200 rounded-lg px-2 py-1.5 text-sm"
-                value={empId}
-                onChange={(e) => setEmpId(e.target.value)}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Seletor de ano */}
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+              {[2026, 2027, 2028].map((y) => (
+                <button
+                  key={y}
+                  type="button"
+                  onClick={() => setDisplayYear(y)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                    displayYear === y
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {y}
+                </button>
+              ))}
+            </div>
+
+            {planAvailable && (
+              <button
+                type="button"
+                onClick={handleApplyPlan2027}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
               >
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs text-slate-600">
-              Início
-              <input
-                type="date"
-                className="mt-1 block border border-slate-200 rounded-lg px-2 py-1.5 text-sm"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-              />
-            </label>
-            <label className="text-xs text-slate-600">
-              Fim
-              <input
-                type="date"
-                className="mt-1 block border border-slate-200 rounded-lg px-2 py-1.5 text-sm"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-              />
-            </label>
+                <Sparkles className="h-3.5 w-3.5" />
+                Aplicar proposta 2027
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={suggestWindow}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+              onClick={() =>
+                setEditorTarget({
+                  mode: 'new',
+                  date: `${displayYear}-01-04`,
+                  employeeId: focusedEmpId ?? undefined,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
             >
-              Sugerir 10 dias
-            </button>
-            <button
-              type="button"
-              onClick={handleAdd}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-            >
-              Adicionar férias
+              <CalendarPlus className="h-3.5 w-3.5" />
+              Agendar férias
             </button>
           </div>
         </div>
-        {error && (
-          <p className="mt-3 text-xs text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2">
-            {error}
-          </p>
+      </div>
+
+      {/* Quadro de colaboradores: admissão, saldos e datas limite */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setRosterOpen((v) => !v)}
+            className="flex items-center gap-2 text-left"
+          >
+            <Users className="h-4 w-4 text-slate-500" />
+            <span className="text-sm font-semibold text-slate-900">
+              Colaboradores, admissão, saldos e datas limite
+            </span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+              {filteredRows.length}/{employees.length}
+            </span>
+            {rosterOpen ? (
+              <ChevronUp className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
+
+          {rosterOpen && (
+            <div className="flex flex-wrap items-center gap-2">
+              {focusedEmpId && (
+                <button
+                  type="button"
+                  onClick={() => setFocusedEmpId(null)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                >
+                  Destacando: {empById.get(focusedEmpId)?.name}
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+                {(
+                  [
+                    ['all', 'Todos'],
+                    ['2027', `Prazo ${displayYear}`],
+                    ['pending', 'Saldo pendente'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setRosterFilter(k)}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                      rosterFilter === k
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs focus-within:border-blue-400">
+                <Search className="h-3.5 w-3.5 text-slate-400" />
+                <input
+                  value={rosterQuery}
+                  onChange={(e) => setRosterQuery(e.target.value)}
+                  placeholder="Filtrar nome ou setor..."
+                  className="w-36 bg-transparent outline-none placeholder:text-slate-400"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {rosterOpen && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left text-xs">
+              <thead className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Colaborador</th>
+                  <th className="px-3 py-2.5">Admissão</th>
+                  <th className="px-3 py-2.5">Período aquisitivo</th>
+                  <th className="px-3 py-2.5">Data limite / Lim.S/Dobra</th>
+                  <th className="px-3 py-2.5">Saldo</th>
+                  <th className="px-4 py-2.5">Férias agendadas</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredRows.map(({ emp, statuses, primary, myPeriods, groupNames, setor }) => {
+                  const color = personColor(emp.id, rosterIds);
+                  const isFocused = focusedEmpId === emp.id;
+                  const secondary = statuses.find((s) => s !== primary);
+                  const pct =
+                    primary && primary.entitled > 0
+                      ? Math.min(100, Math.round((primary.used / primary.entitled) * 100))
+                      : 0;
+                  const urgent =
+                    primary &&
+                    primary.remaining > 0 &&
+                    primary.deadline.startsWith(String(displayYear));
+
+                  return (
+                    <tr
+                      key={emp.id}
+                      onClick={() =>
+                        setFocusedEmpId((prev) => (prev === emp.id ? null : emp.id))
+                      }
+                      className={`cursor-pointer transition ${
+                        isFocused ? 'bg-blue-50/70' : 'hover:bg-slate-50/80'
+                      }`}
+                    >
+                      {/* Colaborador */}
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
+                            style={{
+                              backgroundColor: color.soft,
+                              color: color.fg,
+                              boxShadow: `inset 0 0 0 1.5px ${color.border}`,
+                            }}
+                          >
+                            {emp.name.slice(0, 1)}
+                          </span>
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              {emp.name}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                              {setor && (
+                                <span className="text-[11px] text-slate-500">
+                                  {setor.name}
+                                </span>
+                              )}
+                              {groupNames.map((g) => (
+                                <span
+                                  key={g}
+                                  className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+                                >
+                                  {g}
+                                </span>
+                              ))}
+                              {(emp.vacationPrefs?.tags ?? []).map((t) => (
+                                <span
+                                  key={t}
+                                  className="rounded bg-pink-50 px-1.5 py-0.5 text-[10px] font-semibold text-pink-700"
+                                >
+                                  {t}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Admissão */}
+                      <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
+                        {emp.admissionDate ? formatBr(emp.admissionDate) : '—'}
+                      </td>
+
+                      {/* Período aquisitivo */}
+                      <td className="px-3 py-2.5">
+                        {primary ? (
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                  primary.accrual.kind === 'V'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {primary.accrual.kind === 'V' ? 'Vencido' : 'Aberto'}
+                              </span>
+                              <span className="text-slate-700">
+                                {formatBr(primary.accrual.periodStart, false)}/
+                                {primary.accrual.periodStart.slice(2, 4)} →{' '}
+                                {formatBr(primary.accrual.periodEnd, false)}/
+                                {primary.accrual.periodEnd.slice(2, 4)}
+                              </span>
+                            </div>
+                            {(primary.accrual.absences || primary.accrual.leaveDays) ? (
+                              <div className="mt-0.5 text-[10px] text-slate-500">
+                                {primary.accrual.absences
+                                  ? `${primary.accrual.absences} falta(s)`
+                                  : ''}
+                                {primary.accrual.absences && primary.accrual.leaveDays
+                                  ? ' · '
+                                  : ''}
+                                {primary.accrual.leaveDays
+                                  ? `${primary.accrual.leaveDays}d afast.`
+                                  : ''}
+                              </div>
+                            ) : null}
+                            {secondary && (
+                              <div className="mt-0.5 text-[10px] text-slate-400">
+                                Próx.: {formatBr(secondary.accrual.periodStart, false)}/
+                                {secondary.accrual.periodStart.slice(2, 4)} →{' '}
+                                {formatBr(secondary.accrual.periodEnd, false)}/
+                                {secondary.accrual.periodEnd.slice(2, 4)} (limite{' '}
+                                {formatBr(secondary.deadline)})
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">Sem período</span>
+                        )}
+                      </td>
+
+                      {/* Data limite / Lim.S/Dobra */}
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        {primary ? (
+                          <div>
+                            <span
+                              className={`inline-flex items-center gap-1 font-bold ${
+                                urgent ? 'text-rose-700' : 'text-slate-800'
+                              }`}
+                            >
+                              {formatBr(primary.deadline)}
+                              {urgent && (
+                                <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                  pendente
+                                </span>
+                              )}
+                            </span>
+                            <div className="text-[10px] text-slate-500">
+                              Lim.S/Dobra: {formatBr(primary.accrual.limitDate)}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* Saldo */}
+                      <td className="px-3 py-2.5">
+                        {primary ? (
+                          <div className="w-36">
+                            <div className="flex items-baseline justify-between text-[11px]">
+                              <span className="font-semibold text-slate-800">
+                                {primary.used}/{primary.entitled}d
+                              </span>
+                              <span
+                                className={`font-semibold ${
+                                  primary.remaining > 0
+                                    ? 'text-blue-700'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                {primary.remaining > 0
+                                  ? `restam ${primary.remaining}d`
+                                  : 'completo'}
+                              </span>
+                            </div>
+                            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full transition-all"
+                                style={{
+                                  width: `${pct}%`,
+                                  backgroundColor:
+                                    primary.remaining === 0 ? '#059669' : color.bg,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* Férias agendadas */}
+                      <td
+                        className="px-4 py-2.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {myPeriods.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() =>
+                                setEditorTarget({ mode: 'edit', periodId: p.id })
+                              }
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition hover:brightness-95 ${
+                                p.status === 'planejado' ? 'border border-dashed' : 'border'
+                              }`}
+                              style={{
+                                backgroundColor: color.soft,
+                                color: color.fg,
+                                borderColor: color.border,
+                              }}
+                              title={`${formatBr(p.startDate)} a ${formatBr(p.endDate)} (${p.status})`}
+                            >
+                              {formatBr(p.startDate, false)}–{formatBr(p.endDate, false)} · {p.days}d
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditorTarget({
+                                mode: 'new',
+                                date:
+                                  primary && primary.earliest > `${displayYear}-01-04`
+                                    ? primary.earliest
+                                    : `${displayYear}-01-04`,
+                                employeeId: emp.id,
+                              })
+                            }
+                            className="rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                            title={`Agendar férias para ${emp.name}`}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-        {MONTH_NAMES.map((name, m) => {
-          const dim = daysInMonth(year, m);
-          const monthPeriods = storePeriods
-            .filter((p) => monthOverlaps(p, year, m))
+      {/* Grade anual de 12 meses com bloquinhos em cobrinha */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {MONTH_NAMES.map((monthName, m) => {
+          const weeks = buildMonthWeeks(displayYear, m);
+          const mStart = isoOf(displayYear, m, 1);
+          const mEnd = isoOf(displayYear, m, daysInMonth(displayYear, m));
+          const monthPeriods = renderedPeriods
+            .filter((p) => p.startDate <= mEnd && p.endDate >= mStart)
             .sort((a, b) => a.startDate.localeCompare(b.startDate));
+          const isAvoid = avoidMonthsSet.has(m);
+          const isPriorityMonth = m === 0 || m === 6;
+
           return (
             <div
-              key={name}
-              className="bg-white border border-slate-200 rounded-xl p-3"
+              key={monthName}
+              className={`flex flex-col rounded-2xl border bg-white p-3.5 transition ${
+                isAvoid ? 'border-amber-200/80' : 'border-slate-200'
+              }`}
             >
-              <div className="text-xs font-semibold text-slate-800 mb-2">
-                {name}
+              {/* Cabeçalho do mês */}
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-bold text-slate-900">
+                    {monthName}
+                  </span>
+                  {isAvoid && (
+                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                      2º tri · evitar
+                    </span>
+                  )}
+                  {isPriorityMonth && (
+                    <span className="rounded bg-pink-50 px-1.5 py-0.5 text-[10px] font-semibold text-pink-700">
+                      prioridade mães
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] font-medium text-slate-400">
+                  {monthPeriods.length > 0
+                    ? `${monthPeriods.length} bloco(s)`
+                    : 'livre'}
+                </span>
               </div>
-              <div className="grid grid-cols-7 gap-0.5">
-                {Array.from({ length: dim }, (_, i) => {
-                  const d = i + 1;
-                  const key = iso(year, m, d);
-                  const info = riskByDay[key];
-                  const risk = Object.entries(info?.byCargo ?? {}).some(
-                    ([cargoId, n]) => {
-                      const c = cargos.find((x) => x.id === cargoId);
-                      return Boolean(c?.requiredWhileOpen) && n >= maxPerCargo;
-                    }
+
+              {/* Dias da semana */}
+              <div className="mb-1 grid grid-cols-7 text-center text-[10px] font-semibold text-slate-400">
+                {WEEKDAYS.map((w, idx) => (
+                  <div key={idx} className={idx === 0 ? 'text-rose-400' : ''}>
+                    {w}
+                  </div>
+                ))}
+              </div>
+
+              {/* Semanas com cobrinha */}
+              <div className="space-y-1">
+                {weeks.map((week, wIdx) => {
+                  const { segments, trackCount } = layoutWeekSegments(
+                    week,
+                    monthPeriods
                   );
-                  const hasVac = (info?.count ?? 0) > 0;
-                  const colors = (info?.people ?? []).map((p) =>
-                    personColor(p.employeeId, rosterIds)
-                  );
-                  const title = hasVac
-                    ? (info?.people ?? [])
-                        .map(
-                          (p) =>
-                            `${p.name}: ${formatBr(p.startDate)} a ${formatBr(p.endDate)} · ${p.days} dias`
-                        )
-                        .join('\n')
-                    : `${formatBr(key)}: ninguém de férias`;
+                  const minH = 26 + Math.max(1, trackCount) * 20;
+
                   return (
                     <div
-                      key={key}
-                      title={title}
-                      className={`h-5 rounded-sm text-[9px] font-semibold flex items-center justify-center ${
-                        hasVac ? '' : 'bg-slate-100 text-slate-500'
-                      } ${risk ? 'ring-2 ring-rose-700' : ''}`}
-                      style={
-                        hasVac
-                          ? {
-                              background: personStripeBackground(colors, 'soft'),
-                              color: colors.length === 1 ? colors[0].fg : '#0F172A',
-                              boxShadow: colors.length === 1
-                                ? `inset 0 0 0 1px ${colors[0].border}`
-                                : undefined,
-                            }
-                          : undefined
-                      }
+                      key={wIdx}
+                      className="relative"
+                      style={{ minHeight: `${minH}px` }}
                     >
-                      {d}
+                      {/* Células de dia (clicáveis + alvo de drop) */}
+                      <div className="grid h-full grid-cols-7 gap-px">
+                        {week.map((cell, cIdx) => {
+                          if (!cell.iso || cell.day === null) {
+                            return (
+                              <div
+                                key={cIdx}
+                                className="rounded-md bg-slate-50/40"
+                                style={{ minHeight: `${minH}px` }}
+                              />
+                            );
+                          }
+                          const hol = holidayOn(cell.iso);
+                          const conflicts = conflictsByDay.get(cell.iso);
+                          const isDeadline =
+                            activeBounds?.deadline === cell.iso;
+                          const isOutOfBounds =
+                            Boolean(drag) &&
+                            ((activeBounds?.deadline &&
+                              cell.iso > activeBounds.deadline) ||
+                              (activeBounds?.earliest &&
+                                cell.iso < activeBounds.earliest));
+
+                          return (
+                            <button
+                              key={cell.iso}
+                              type="button"
+                              data-iso-day={cell.iso}
+                              onClick={() => {
+                                if (drag) return;
+                                setEditorTarget({
+                                  mode: 'new',
+                                  date: cell.iso!,
+                                  employeeId: focusedEmpId ?? undefined,
+                                });
+                              }}
+                              title={
+                                [
+                                  formatBr(cell.iso),
+                                  hol ? `Feriado: ${hol.name}` : null,
+                                  isDeadline ? 'DATA LIMITE (fim concessivo)' : null,
+                                  conflicts?.length
+                                    ? `Aviso: ${conflicts.join(' · ')}`
+                                    : null,
+                                  'Clique para agendar férias a partir deste dia',
+                                ]
+                                  .filter(Boolean)
+                                  .join('\n')
+                              }
+                              style={{ minHeight: `${minH}px` }}
+                              className={`group relative flex flex-col items-start rounded-md border p-1 text-left transition ${
+                                isDeadline
+                                  ? 'border-rose-500 bg-rose-50/80 ring-1 ring-rose-400'
+                                  : conflicts?.length
+                                    ? 'border-amber-300 bg-amber-50/50 hover:border-blue-300'
+                                    : isOutOfBounds
+                                      ? 'border-rose-100 bg-[repeating-linear-gradient(45deg,#fff1f2_0_4px,#ffffff_4px_8px)]'
+                                      : 'border-slate-100 bg-slate-50/40 hover:border-blue-300 hover:bg-blue-50/40'
+                              }`}
+                            >
+                              <div className="flex w-full items-center justify-between leading-none">
+                                <span
+                                  className={`text-[10px] font-semibold ${
+                                    isDeadline
+                                      ? 'text-rose-700'
+                                      : hol
+                                        ? 'text-violet-700'
+                                        : cIdx === 0
+                                          ? 'text-rose-400'
+                                          : 'text-slate-600'
+                                  }`}
+                                >
+                                  {cell.day}
+                                </span>
+                                {isDeadline && (
+                                  <span className="rounded bg-rose-600 px-1 text-[7px] font-bold uppercase text-white">
+                                    LIM
+                                  </span>
+                                )}
+                                {!isDeadline && hol && !hol.optional && (
+                                  <span
+                                    className="h-1.5 w-1.5 rounded-full bg-violet-500"
+                                    title={hol.name}
+                                  />
+                                )}
+                                {!isDeadline && conflicts?.length ? (
+                                  <AlertTriangle className="h-2.5 w-2.5 text-amber-600" />
+                                ) : null}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Camada da cobrinha (segmentos contínuos na semana) */}
+                      <div className="pointer-events-none absolute inset-x-0 top-[20px] bottom-1">
+                        {segments.map((seg) => {
+                          const p = seg.period;
+                          const emp = empById.get(p.employeeId);
+                          const color = personColor(p.employeeId, rosterIds);
+                          const isDraggingThis = drag?.periodId === p.id;
+                          const isBlockedThis =
+                            isDraggingThis && Boolean(drag?.blocked);
+                          const dimmed =
+                            (focusedEmpId && focusedEmpId !== p.employeeId) ||
+                            (drag && drag.periodId !== p.id);
+
+                          const leftPct = (seg.startCol / 7) * 100;
+                          const widthPct = (seg.spanCols / 7) * 100;
+                          const topPx = seg.track * 20;
+                          const isPlanned = p.status === 'planejado';
+
+                          return (
+                            <div
+                              key={`${p.id}-${wIdx}`}
+                              onPointerDown={(e) => startDrag(e, seg)}
+                              title={`${emp?.name ?? p.employeeId}\n${formatBr(p.startDate)} → ${formatBr(p.endDate)} · ${p.days} dias (${p.status})\nArraste para mover ou clique para editar`}
+                              style={{
+                                left: `calc(${leftPct}% + ${seg.isStart ? 2 : 0}px)`,
+                                width: `calc(${widthPct}% - ${(seg.isStart ? 2 : 0) + (seg.isEnd ? 2 : 0)}px)`,
+                                top: `${topPx}px`,
+                                height: '18px',
+                                backgroundColor: isBlockedThis
+                                  ? '#FFE4E6'
+                                  : isPlanned
+                                    ? color.soft
+                                    : color.bg,
+                                color: isBlockedThis
+                                  ? '#9F1239'
+                                  : isPlanned
+                                    ? color.fg
+                                    : '#FFFFFF',
+                                borderColor: isBlockedThis
+                                  ? '#E11D48'
+                                  : color.border,
+                              }}
+                              className={`pointer-events-auto absolute flex items-center gap-0.5 overflow-hidden px-1 text-[10px] font-semibold leading-none transition-opacity ${
+                                isDraggingThis
+                                  ? 'z-30 cursor-grabbing shadow-md ring-2 ring-offset-1 ' +
+                                    (isBlockedThis ? 'ring-rose-600' : 'ring-blue-500')
+                                  : 'z-10 cursor-grab hover:z-20 hover:brightness-95'
+                              } ${seg.isStart ? 'rounded-l-md border-l' : 'rounded-l-none'} ${
+                                seg.isEnd ? 'rounded-r-md border-r' : 'rounded-r-none'
+                              } ${isPlanned ? 'border-y border-dashed' : 'border-y'} ${
+                                dimmed ? 'opacity-30' : 'opacity-100'
+                              }`}
+                            >
+                              {seg.isStart && (
+                                <GripVertical className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                              )}
+                              <span className="truncate">
+                                {seg.isStart
+                                  ? `${shortName(emp?.name ?? p.employeeId)} · ${p.days}d`
+                                  : seg.spanCols >= 2
+                                    ? `↳ ${shortName(emp?.name ?? p.employeeId)}`
+                                    : ''}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   );
                 })}
               </div>
-              <ul className="mt-2 space-y-1">
-                {monthPeriods.length === 0 ? (
-                  <li className="text-[11px] text-slate-400">
-                    Ninguém de férias neste mês
-                  </li>
-                ) : (
-                  monthPeriods.map((p) => {
+
+              {/* Resumo discreto do mês */}
+              {monthPeriods.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1 border-t border-slate-100 pt-2">
+                  {monthPeriods.map((p) => {
+                    const emp = empById.get(p.employeeId);
                     const color = personColor(p.employeeId, rosterIds);
                     return (
-                      <li
+                      <button
                         key={p.id}
-                        className="rounded-md px-2 py-1 text-[11px] leading-snug"
+                        type="button"
+                        onClick={() =>
+                          setEditorTarget({ mode: 'edit', periodId: p.id })
+                        }
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium hover:brightness-95"
                         style={{
                           backgroundColor: color.soft,
                           color: color.fg,
-                          borderLeft: `3px solid ${color.border}`,
                         }}
                       >
-                        <span className="font-semibold">{employeeName(p.employeeId)}</span>
-                        <span>
-                          {' '}
-                          · {formatBr(p.startDate)} a {formatBr(p.endDate)} · {p.days}{' '}
-                          dias
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: color.bg }}
+                        />
+                        <span className="font-semibold">
+                          {shortName(emp?.name ?? p.employeeId)}
                         </span>
-                      </li>
+                        <span className="opacity-75">
+                          {formatBr(p.startDate, false)}–{formatBr(p.endDate, false)}
+                        </span>
+                      </button>
                     );
-                  })
-                )}
-              </ul>
+                  })}
+                </div>
+              )}
             </div>
           );
         })}
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-100 text-sm font-semibold text-slate-800">
-          Períodos confirmados
+      {/* Banner flutuante durante arraste / barrado */}
+      {drag?.moved && (
+        <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
+          <div
+            className={`flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold shadow-xl ${
+              drag.blocked
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-900 text-white'
+            }`}
+          >
+            {drag.blocked && <ShieldAlert className="h-4 w-4 shrink-0" />}
+            <span>
+              {drag.employeeName}: {formatBr(drag.currentStart)} →{' '}
+              {formatBr(addDays(drag.currentStart, drag.days - 1))} ({drag.days}d)
+              {drag.blocked ? ` · ${drag.blocked}` : ''}
+            </span>
+          </div>
         </div>
-        <ul className="divide-y divide-slate-100">
-          {storePeriods.length === 0 && (
-            <li className="px-4 py-6 text-sm text-slate-500">
-              Nenhum período de férias nesta loja.
-            </li>
-          )}
-          {storePeriods.map((p) => {
-            const emp = employees.find((e) => e.id === p.employeeId);
-            const color = personColor(p.employeeId, rosterIds);
-            return (
-              <li
-                key={p.id}
-                className="px-4 py-3 flex items-center justify-between gap-3 text-sm"
-                style={{ borderLeft: `4px solid ${color.border}` }}
-              >
-                <div className="flex items-start gap-2">
-                  <span
-                    className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: color.bg }}
-                  />
-                  <div>
-                    <div className="font-medium" style={{ color: color.fg }}>
-                      {emp?.name ?? p.employeeId}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {formatBr(p.startDate)} a {formatBr(p.endDate)} · {p.days} dias · {p.status}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleCancel(p.id)}
-                  className="text-xs font-medium text-rose-600 hover:underline"
-                >
-                  Cancelar
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+      )}
+
+      {/* Toast pós-ação */}
+      {!drag?.moved && toast && (
+        <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
+          <div
+            className={`flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold shadow-lg ${
+              toast.tone === 'error'
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-900 text-white'
+            }`}
+          >
+            {toast.tone === 'error' && <ShieldAlert className="h-4 w-4 shrink-0" />}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de edição / agendamento ao clicar numa data ou bloquinho */}
+      {editorTarget && (
+        <VacationEditorModal
+          target={editorTarget}
+          store={store}
+          employees={employees}
+          cargos={cargos}
+          setores={setores}
+          periods={storePeriods}
+          rosterIds={rosterIds}
+          onSave={handleSavePeriod}
+          onDelete={handleDeletePeriod}
+          onClose={() => setEditorTarget(null)}
+        />
+      )}
     </div>
   );
 };

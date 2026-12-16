@@ -46,6 +46,62 @@ export interface VacationPeriod {
   parcel?: number;
   status: VacationStatus;
   notes?: string;
+  /** Período aquisitivo (VacationAccrual.id) que este bloco consome */
+  accrualId?: string;
+}
+
+/**
+ * Período aquisitivo de férias (relatório "Períodos Aquisitivos Abertos").
+ * - V = vencido (já adquirido, precisa ser gozado até o fim do concessivo)
+ * - A = aberto (em aquisição; só pode ser gozado após `periodEnd`)
+ */
+export interface VacationAccrual {
+  id: string;
+  /** ISO YYYY-MM-DD */
+  periodStart: string;
+  periodEnd: string;
+  /** Lim.S/Dobra do relatório (último dia para iniciar sem dobra) */
+  limitDate: string;
+  /** Saldo informado no relatório (dias; aceita fração p/ abertos) */
+  balanceDays: number;
+  /** Dias já pagos/gozados neste período */
+  paidDays: number;
+  /** Faltas injustificadas no período (reduz direito — CLT art. 130) */
+  absences?: number;
+  /** Dias de afastamento */
+  leaveDays?: number;
+  kind: 'V' | 'A';
+}
+
+/** Preferências individuais para distribuir férias */
+export interface VacationPrefs {
+  /** Tamanho dos blocos (ex.: [15, 15] ou [10, 10, 10]) */
+  splitDays?: number[];
+  /** Meses com prioridade (0 = jan … 11 = dez) */
+  priorityMonths?: number[];
+  /** Etiquetas exibidas na tela (ex.: "Mãe") */
+  tags?: string[];
+}
+
+export interface VacationRuleGroup {
+  id: string;
+  name: string;
+  employeeIds: string[];
+  /** Dias livres mínimos entre férias de membros diferentes */
+  minGapDays: number;
+}
+
+/** Regras de férias da empresa/loja (avisos — não bloqueiam) */
+export interface StoreVacationRules {
+  /** Máximo de pessoas de férias ao mesmo tempo (toda a loja) */
+  maxSimultaneousTotal?: number;
+  /** Meses a evitar (0 = jan) — ex.: 2º trimestre [3,4,5] */
+  avoidMonths?: number[];
+  groups?: VacationRuleGroup[];
+  /** Divisão padrão dos blocos */
+  defaultSplitDays?: number[];
+  /** Data-base do relatório de saldos (ISO) */
+  reportDate?: string;
 }
 
 export interface Setor {
@@ -149,6 +205,11 @@ export interface Employee {
    * (ex.: FourMed — Marcos, Fabiana, Vanessa).
    */
   isCoringa?: boolean;
+  /** Data de admissão (ISO YYYY-MM-DD) */
+  admissionDate?: string;
+  /** Períodos aquisitivos de férias com saldo */
+  vacationAccruals?: VacationAccrual[];
+  vacationPrefs?: VacationPrefs;
 }
 
 export interface StoreConfig {
@@ -187,6 +248,7 @@ export interface StoreConfig {
   demandCurve: number[];
   /** Máx. pessoas do mesmo cargo em férias no mesmo dia (UI anual). */
   maxSimultaneousVacationsPerCargo?: number;
+  vacationRules?: StoreVacationRules;
 }
 
 export interface DayEmployeeOverride {

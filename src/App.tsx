@@ -27,6 +27,7 @@ import {
   FOURMED_EMPLOYEES,
   FOURMED_STORE,
 } from './data/fourMedData';
+import { applyVacationReportDefaults } from './data/vacationReports';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   getActiveStore,
@@ -136,14 +137,15 @@ function isLegacyDemoSnapshot(snapshot: {
 }
 
 function buildSeedSnapshot(): AppSnapshot {
+  const withVac = applyVacationReportDefaults(INITIAL_EMPLOYEES, [INITIAL_STORE]);
   return {
     seedVersion: DATA_SEED_VERSION,
-    store: INITIAL_STORE,
-    stores: [INITIAL_STORE],
-    activeStoreId: INITIAL_STORE.id,
+    store: withVac.stores[0],
+    stores: withVac.stores,
+    activeStoreId: withVac.stores[0].id,
     setores: INITIAL_SETORES,
     cargos: INITIAL_CARGOS,
-    employees: INITIAL_EMPLOYEES,
+    employees: withVac.employees,
     overrides: INITIAL_OVERRIDES,
     vacationPeriods: [],
   };
@@ -440,13 +442,17 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
     }
   }
 
+  const withVac = applyVacationReportDefaults(spaced, stores);
+  const storeWithVac =
+    withVac.stores.find((x) => x.id === activeStoreId) ?? withVac.stores[0];
+
   return {
     ...snapshot,
-    store,
-    stores,
+    store: storeWithVac,
+    stores: withVac.stores,
     activeStoreId,
     cargos,
-    employees: spaced,
+    employees: withVac.employees,
     overrides,
     vacationPeriods: snapshot.vacationPeriods ?? [],
   };
@@ -1676,6 +1682,7 @@ export default function App() {
             store={store}
             employees={storeEmployees}
             cargos={cargos}
+            setores={setores}
             vacationPeriods={vacationPeriods}
             onChangeVacations={handleChangeVacations}
           />
