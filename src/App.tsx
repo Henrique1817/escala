@@ -1683,6 +1683,8 @@ export default function App() {
             employees={storeEmployees}
             cargos={cargos}
             setores={setores}
+            selectedSetorId={selectedSetorId}
+            selectedEmployeeId={selectedEmployeeId}
             vacationPeriods={vacationPeriods}
             onChangeVacations={handleChangeVacations}
           />

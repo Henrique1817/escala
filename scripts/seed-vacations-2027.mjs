@@ -64,9 +64,8 @@ const PLANS = {
     ['emp-2', 'leticia', '2027-03-08', '2027-03-22'],
   ],
   fourmed: [
-    ['fourmed-emp-fabiana', 'fabiana', '2027-01-04', '2027-01-08'],
-    ['fourmed-emp-fabiana', 'fabiana', '2027-01-11', '2027-01-20'],
-    ['fourmed-emp-guilherme', 'guilherme', '2027-01-26', '2027-02-11'],
+    ['fourmed-emp-guilherme', 'guilherme', '2027-01-18', '2027-01-27'],
+    ['fourmed-emp-guilherme', 'guilherme', '2027-02-01', '2027-02-07'],
     ['fourmed-emp-vanessa', 'vanessa', '2027-02-17', '2027-02-26'],
     ['fourmed-emp-vanessa', 'vanessa', '2027-03-01', '2027-03-10'],
     ['fourmed-emp-vanessa', 'vanessa', '2027-03-15', '2027-03-24'],
@@ -76,8 +75,8 @@ const PLANS = {
     ['fourmed-emp-viviane', 'viviane', '2027-08-30', '2027-09-13'],
     ['fourmed-emp-felipe', 'felipe', '2027-10-04', '2027-10-18'],
     ['fourmed-emp-felipe', 'felipe', '2027-11-08', '2027-11-22'],
-    ['fourmed-emp-gabriela', 'gabriela', '2027-01-04', '2027-01-13'],
-    ['fourmed-emp-marcos', 'marcos', '2027-01-18', '2027-02-01'],
+    ['fourmed-emp-gabriela', 'gabriela', '2027-01-18', '2027-01-27'],
+    ['fourmed-emp-marcos', 'marcos', '2027-02-01', '2027-02-15'],
     ['fourmed-emp-marcos', 'marcos', '2027-03-15', '2027-03-22'],
     ['fourmed-emp-abner', 'abner', '2027-03-01', '2027-03-12'],
     ['fourmed-emp-rafaela', 'rafaela', '2027-07-05', '2027-07-19'],
@@ -122,9 +121,11 @@ async function seedWorkspace(slug, blocks) {
     ? payload.vacationPeriods
     : [];
 
-  // Remove blocos anteriores da proposta 2027 (idempotente), mantendo quaisquer outros
+  // Remove blocos anteriores da proposta 2027 (idempotente), mantendo confirmados e demais
   const kept = existing.filter(
-    (p) => !String(p.id || '').startsWith(`vac-plan2027-${slug}-`)
+    (p) =>
+      !String(p.id || '').startsWith(`vac-plan2027-${slug}-`) &&
+      p.notes !== 'Proposta 2027 aprovada'
   );
 
   const created = [];

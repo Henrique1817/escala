@@ -302,9 +302,9 @@ export const INTERATIVA_PLAN_2027: PlannedBlock[] = [
 ];
 
 export const FOURMED_PLAN_2027: PlannedBlock[] = [
-  pb(FM('fabiana'), 'fabiana', '2027-01-04', '2027-01-08'),
-  pb(FM('fabiana'), 'fabiana', '2027-01-11', '2027-01-20'),
-  pb(FM('guilherme'), 'guilherme', '2027-01-26', '2027-02-11'),
+  // Fabiana já tem 15d confirmados em 21/12/2026 → 04/01/2027 (zera o saldo de 15d)
+  pb(FM('guilherme'), 'guilherme', '2027-01-18', '2027-01-27'),
+  pb(FM('guilherme'), 'guilherme', '2027-02-01', '2027-02-07'),
   pb(FM('vanessa'), 'vanessa', '2027-02-17', '2027-02-26'),
   pb(FM('vanessa'), 'vanessa', '2027-03-01', '2027-03-10'),
   pb(FM('vanessa'), 'vanessa', '2027-03-15', '2027-03-24'),
@@ -314,8 +314,9 @@ export const FOURMED_PLAN_2027: PlannedBlock[] = [
   pb(FM('viviane'), 'viviane', '2027-08-30', '2027-09-13'),
   pb(FM('felipe'), 'felipe', '2027-10-04', '2027-10-18'),
   pb(FM('felipe'), 'felipe', '2027-11-08', '2027-11-22'),
-  pb(FM('gabriela'), 'gabriela', '2027-01-04', '2027-01-13'),
-  pb(FM('marcos'), 'marcos', '2027-01-18', '2027-02-01'),
+  // Gabriela já tem 20d confirmados até 17/01/2027; os 10d restantes entram logo após
+  pb(FM('gabriela'), 'gabriela', '2027-01-18', '2027-01-27'),
+  pb(FM('marcos'), 'marcos', '2027-02-01', '2027-02-15'),
   pb(FM('marcos'), 'marcos', '2027-03-15', '2027-03-22'),
   pb(FM('abner'), 'abner', '2027-03-01', '2027-03-12'),
   pb(FM('rafaela'), 'rafaela', '2027-07-05', '2027-07-19'),
