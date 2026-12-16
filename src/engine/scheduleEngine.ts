@@ -1991,14 +1991,19 @@ export function calculateScenarioSummaries(params: {
         }
       });
 
-      const openHour = Math.floor(parseTimeToMinutes(store.openTime) / 60);
-      const closeHour = Math.ceil(parseTimeToMinutes(store.closeTime) / 60);
-      analysis.hourlyCoverage.forEach((hc) => {
-        if (hc.hour >= openHour && hc.hour < closeHour) {
-          totalSlots++;
-          if (hc.total >= store.minPeople) coveredSlots++;
-        }
-      });
+      const openMin = parseTimeToMinutes(analysis.effectiveOpenTime);
+      const closeMin = parseTimeToMinutes(analysis.effectiveCloseTime);
+      if (closeMin > openMin) {
+        const openHour = Math.floor(openMin / 60);
+        const closeHour = Math.ceil(closeMin / 60);
+        const dayMinPeople = effectiveMinPeople(store, analysis.dayOfWeek);
+        analysis.hourlyCoverage.forEach((hc) => {
+          if (hc.hour >= openHour && hc.hour < closeHour) {
+            totalSlots++;
+            if (hc.total >= dayMinPeople) coveredSlots++;
+          }
+        });
+      }
     }
 
     const overtimeHoursMonth = Math.round(overtimeMinutesMonth / 60);
