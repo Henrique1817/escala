@@ -96,7 +96,7 @@ import {
 import { VacationAnnualView } from './components/VacationAnnualView';
 
 const INTERATIVA_FARMA_WEEKDAY = {
-  manha: { start: '08:00', lunchStart: '', lunchEnd: '', end: '18:00' },
+  manha: { start: '07:50', lunchStart: '', lunchEnd: '', end: '18:00' },
   tarde: { start: '12:30', lunchStart: '', lunchEnd: '', end: '21:00' },
 } as const;
 
@@ -342,16 +342,37 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       const isFarma = isFarmaceuticoEmployee(e, cargos);
       if (isFarma) {
         const morning = (e.turno ?? turno) !== 'tarde';
-        const weekday = morning
+        const official = morning
           ? INTERATIVA_FARMA_WEEKDAY.manha
           : INTERATIVA_FARMA_WEEKDAY.tarde;
+        const savedStart =
+          e.optimizedShift5x2?.start || e.current6x1?.start || official.start;
+        // O padrão antigo da manhã era 08:00 e apagava a abertura 07:50.
+        // Qualquer outro horário salvo pelo cadastro permanece.
+        const start =
+          morning && savedStart === '08:00' ? official.start : savedStart;
+        const weekday = {
+          start,
+          lunchStart:
+            e.optimizedShift5x2?.lunchStart ??
+            e.current6x1?.lunchStart ??
+            official.lunchStart,
+          lunchEnd:
+            e.optimizedShift5x2?.lunchEnd ??
+            e.current6x1?.lunchEnd ??
+            official.lunchEnd,
+          end:
+            e.optimizedShift5x2?.end ||
+            e.current6x1?.end ||
+            official.end,
+        };
         next.turno = morning ? 'manha' : 'tarde';
         next.pjNoFixedSchedule = false;
         next.restDays5x2 = [0, 0];
         next.restMode = 'fixa';
         next.pjAvailability = morning
-          ? 'Manhã · Seg–Sex 08:00–18:00 · Sáb/feriado 14:00–20:00'
-          : 'Tarde · Seg–Sex 12:30–21:00 · Sáb/feriado 08:00–14:00';
+          ? `Manhã · Seg–Sex ${weekday.start}–${weekday.end} · Sáb/feriado 14:00–20:00`
+          : `Tarde · Seg–Sex ${weekday.start}–${weekday.end} · Sáb/feriado 08:00–14:00`;
         next.current6x1 = {
           ...e.current6x1,
           ...weekday,

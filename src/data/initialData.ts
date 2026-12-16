@@ -267,7 +267,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     salary: 5400,
     cltChargesPct: 0,
     current6x1: {
-      start: '08:00',
+      start: '07:50',
       lunchStart: '',
       lunchEnd: '',
       end: '18:00',
@@ -281,7 +281,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       },
     },
     optimizedShift5x2: {
-      start: '08:00',
+      start: '07:50',
       lunchStart: '',
       lunchEnd: '',
       end: '18:00',
@@ -292,7 +292,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     shiftCode: 'PJ',
     turno: 'manha',
     pjNoFixedSchedule: false,
-    pjAvailability: 'Manhã · Seg–Sex 08:00–18:00 · Sáb/feriado 14:00–20:00',
+    pjAvailability: 'Manhã · Seg–Sex 07:50–18:00 · Sáb/feriado 14:00–20:00',
     pjHourlyRate: 45,
     pjCanCoverCargoIds: ['cargo-balconista', 'cargo-atendente'],
     allowOvertime: false,
