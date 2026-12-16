@@ -83,9 +83,18 @@ export const SetorCargoModal: React.FC<SetorCargoModalProps> = ({
 
   const handleToggleCargoRequired = (id: string) => {
     onSaveCargos(
-      cargos.map((c) =>
-        c.id === id ? { ...c, requiredWhileOpen: !c.requiredWhileOpen } : c
-      )
+      cargos.map((c) => {
+        if (c.id !== id) return c;
+        const requiredWhileOpen = !c.requiredWhileOpen;
+        return {
+          ...c,
+          requiredWhileOpen,
+          // Obrigatório passa a exigir presença; opcional mantém o mínimo salvo para religar depois.
+          minPerHour: requiredWhileOpen
+            ? Math.max(1, c.minPerHour || 0)
+            : c.minPerHour,
+        };
+      })
     );
   };
 
@@ -359,10 +368,14 @@ export const SetorCargoModal: React.FC<SetorCargoModalProps> = ({
                               {c.name}
                             </div>
                             <div className="text-[10px] text-slate-400">
-                              Setor: {setorName} · Mín/h: {c.minPerHour}
-                              {(c.requiredDailyMin ?? 0) > 0
-                                ? ` · ≥${c.requiredDailyMin}/dia`
-                                : ''}
+                              Setor: {setorName}
+                              {c.requiredWhileOpen
+                                ? ` · Mín/h: ${Math.max(1, c.minPerHour || 0)}${
+                                    (c.requiredDailyMin ?? 0) > 0
+                                      ? ` · ≥${c.requiredDailyMin}/dia`
+                                      : ''
+                                  }`
+                                : ' · sem cobertura obrigatória'}
                             </div>
                           </div>
                         </div>

@@ -229,7 +229,7 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
       : stores[0].id;
   const store = stores.find((x) => x.id === activeStoreId) ?? stores[0];
 
-  // FourMed: janelas por setor + Compras/Administrativo sem cobertura obrigatória
+  // FourMed: mantém a escolha Obrigatório/Opcional salva. Janela do setor só completa o que faltar.
   const fourMedById = new Map(FOURMED_CARGOS.map((c) => [c.id, c]));
   const cargos = isFourMedWorkspace
     ? snapshot.cargos.map((c) => {
@@ -237,12 +237,10 @@ function migrateEssentialDailyCargos(snapshot: AppSnapshot): AppSnapshot {
         if (!ref) return c;
         return {
           ...c,
-          requiredWhileOpen: ref.requiredWhileOpen,
-          minPerHour: ref.minPerHour,
-          requiredDailyMin: ref.requiredDailyMin,
-          requiredFrom: ref.requiredFrom ?? c.requiredFrom,
-          requiredUntil: ref.requiredUntil ?? c.requiredUntil,
-          alertLunchWithoutCover: ref.alertLunchWithoutCover ?? false,
+          requiredFrom: c.requiredFrom ?? ref.requiredFrom,
+          requiredUntil: c.requiredUntil ?? ref.requiredUntil,
+          alertLunchWithoutCover:
+            c.alertLunchWithoutCover ?? ref.alertLunchWithoutCover ?? false,
         };
       })
     : snapshot.cargos;

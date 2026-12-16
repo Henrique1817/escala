@@ -348,6 +348,8 @@ export function enforceSetorSecondRestSpacing(
 
 /** Cargos que precisam ter pelo menos N pessoas no dia (padrão: balconista, atendente, farmacêutico). */
 export function getRequiredDailyMin(cargo: Cargo): number {
+  // Opcional: a empresa não depende deste cargo, então não há mínimo diário.
+  if (!cargo.requiredWhileOpen) return 0;
   if (typeof cargo.requiredDailyMin === 'number') {
     return Math.max(0, cargo.requiredDailyMin);
   }
@@ -361,11 +363,8 @@ export function isCargoRequiredAtMinute(
   openMin: number,
   closeMin: number
 ): boolean {
-  const needsCover =
-    cargo.requiredWhileOpen ||
-    getRequiredDailyMin(cargo) > 0 ||
-    cargo.minPerHour > 0;
-  if (!needsCover) return false;
+  // Só cargo obrigatório gera exigência de cobertura. Opcional não alerta.
+  if (!cargo.requiredWhileOpen) return false;
   const from = cargo.requiredFrom
     ? parseTimeToMinutes(cargo.requiredFrom)
     : openMin;
@@ -626,9 +625,7 @@ function resolveBaseShift(
 
 /** Cargos essenciais (mínimo diário / obrigatório enquanto aberto). */
 export function getEssentialCargoIds(cargos: Cargo[]): string[] {
-  return cargos
-    .filter((c) => c.requiredWhileOpen || getRequiredDailyMin(c) > 0)
-    .map((c) => c.id);
+  return cargos.filter((c) => c.requiredWhileOpen).map((c) => c.id);
 }
 
 export function isFarmaceuticoEmployee(
@@ -803,9 +800,10 @@ function pjPrefersMorning(emp: Employee): boolean {
  * Fallback: todos requiredWhileOpen.
  */
 function minimumRequirementCargos(cargos: Cargo[]): Cargo[] {
-  const daily = cargos.filter((c) => getRequiredDailyMin(c) > 0);
+  const required = cargos.filter((c) => c.requiredWhileOpen);
+  const daily = required.filter((c) => getRequiredDailyMin(c) > 0);
   if (daily.length > 0) return daily;
-  return cargos.filter((c) => c.requiredWhileOpen);
+  return required;
 }
 
 /**
@@ -1222,7 +1220,7 @@ export function buildLunchCoverageReport(params: {
   const riskLunchNames: Record<string, Set<string>> = {};
 
   for (const c of cargos) {
-    if (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) {
+    if (c.requiredWhileOpen) {
       riskMinutes[c.id] = [];
       riskLunchNames[c.id] = new Set();
     }
@@ -1767,7 +1765,7 @@ export function analyzeDay(params: {
   const belowMinMinutes: number[] = [];
 
   cargos.forEach((c) => {
-    if (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) {
+    if (c.requiredWhileOpen) {
       criticalGapsMap[c.id] = [];
     }
     if (c.alertLunchWithoutCover) {
@@ -1848,6 +1846,7 @@ export function analyzeDay(params: {
   // Se ainda faltou o mínimo diário (ex.: só 1 pessoa no cargo e folga manual), marca o dia inteiro
   if (!saturdayPlantao) {
     for (const c of cargos) {
+      if (!c.requiredWhileOpen) continue;
       const min = getRequiredDailyMin(c);
       if (min <= 0) continue;
       const present = schedules.filter(
@@ -1865,7 +1864,7 @@ export function analyzeDay(params: {
   const criticalGaps = cargos
     .filter(
       (c) =>
-        (c.requiredWhileOpen || getRequiredDailyMin(c) > 0) &&
+        c.requiredWhileOpen &&
         criticalGapsMap[c.id]?.length > 0
     )
     .map((c) => ({

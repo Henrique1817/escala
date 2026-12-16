@@ -14,7 +14,10 @@ import {
   formatMinutesToColonDuration,
   parseTimeToMinutes,
 } from './time';
-import { workedMinutesForTotals } from '../engine/scheduleEngine';
+import {
+  resolveSaturdayShift,
+  workedMinutesForTotals,
+} from '../engine/scheduleEngine';
 import type { ShiftWindow } from '../types/schedule';
 import { FOURMED_SHIFTS, FOURMED_STORE } from '../data/fourMedData';
 
@@ -160,9 +163,11 @@ function buildWeekdayHoursOverviewHtml(params: {
     code: string;
     jornada: string;
     almoco: string;
+    sabadoFeriado: string;
   };
   const isFourMed =
     store.id === FOURMED_STORE.id || store.id.startsWith('fourmed-');
+  const fourMedSaturday = `Sáb ${store.saturdayOpenTime ?? '08:00'}–${store.saturdayCloseTime ?? '12:00'} · feriado fechado`;
   let legendRows: LegendRow[] = [];
   if (isFourMed) {
     legendRows = (
@@ -173,6 +178,7 @@ function buildWeekdayHoursOverviewHtml(params: {
         code,
         jornada: `${s.start}–${s.end}`,
         almoco: `${s.lunchStart}–${s.lunchEnd}`,
+        sabadoFeriado: fourMedSaturday,
       };
     });
   } else {
@@ -180,8 +186,9 @@ function buildWeekdayHoursOverviewHtml(params: {
     for (const emp of employees) {
       const shift = resolveWeekdayShift(emp);
       if (!shift) continue;
+      const saturday = resolveSaturdayShift(emp, store);
       const code = emp.shiftCode || `${shift.start}-${shift.end}`;
-      const key = `${shift.start}|${shift.end}|${shift.lunchStart || ''}|${shift.lunchEnd || ''}`;
+      const key = `${shift.start}|${shift.end}|${shift.lunchStart || ''}|${shift.lunchEnd || ''}|${saturday.start}|${saturday.end}`;
       if (seen.has(key)) continue;
       const hasLunch =
         Boolean(shift.lunchStart && shift.lunchEnd) &&
@@ -193,6 +200,7 @@ function buildWeekdayHoursOverviewHtml(params: {
         almoco: hasLunch
           ? `${shift.lunchStart}–${shift.lunchEnd}`
           : 'sem almoço fixo',
+        sabadoFeriado: `${saturday.start}–${saturday.end}`,
       });
     }
     legendRows = [...seen.values()];
@@ -205,7 +213,7 @@ function buildWeekdayHoursOverviewHtml(params: {
     <div class="hov-banner">
       <div>
         <h2 class="hov-title">Horários — legenda de turnos</h2>
-        <div class="hov-sub">Jornada habitual de segunda a sexta · expediente ${escapeHtml(store.openTime)}–${escapeHtml(store.closeTime)}</div>
+        <div class="hov-sub">Turno, jornada de segunda a sexta, almoço e sábado/feriado · expediente ${escapeHtml(store.openTime)}–${escapeHtml(store.closeTime)}</div>
       </div>
     </div>
     <div class="hov-shift-legend">
@@ -213,8 +221,9 @@ function buildWeekdayHoursOverviewHtml(params: {
         <thead>
           <tr>
             <th>Turno</th>
-            <th>Entrada – Saída</th>
+            <th>Entrada e Saída de segunda a sexta</th>
             <th>Almoço</th>
+            <th>Entrada e Saída de Sábado e Feriado</th>
           </tr>
         </thead>
         <tbody>
@@ -224,6 +233,7 @@ function buildWeekdayHoursOverviewHtml(params: {
             <td class="hov-shift-code">${escapeHtml(r.code)}</td>
             <td>${escapeHtml(r.jornada)}</td>
             <td>${escapeHtml(r.almoco)}</td>
+            <td>${escapeHtml(r.sabadoFeriado)}</td>
           </tr>`
             )
             .join('')}
@@ -1158,6 +1168,8 @@ export async function exportScheduleToPdf(params: {
       letter-spacing: 0.04em;
       padding: 1mm 2.5mm 1.2mm 0;
       border-bottom: 0.3mm solid #cbd5e1;
+      white-space: normal;
+      line-height: 1.25;
     }
     .hov-shift-table td {
       padding: 1.4mm 2.5mm 1.4mm 0;
