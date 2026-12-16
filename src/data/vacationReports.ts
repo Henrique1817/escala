@@ -92,7 +92,7 @@ const INTERATIVA_REPORT: ReportEntry[] = [
       V('2025-06-01', '2026-05-31', '2027-05-01', 30),
       A('2026-06-01', '2027-05-31', '2028-05-01', 10),
     ],
-    prefs: { splitDays: [15, 15] },
+    prefs: { ...MOTHER, splitDays: [15, 15] },
   },
   {
     ids: ['emp-3'],
@@ -376,12 +376,28 @@ export function applyVacationReportDefaults(
         }
   );
   const nextEmployees = employees.map((e) => {
-    if (e.vacationAccruals && e.admissionDate) return e;
     const report = isFourMedStoreId(e.storeId)
       ? FOURMED_REPORT
       : INTERATIVA_REPORT;
     const entry = findReportEntry(report, e);
     if (!entry) return e;
+    const mergedTags = Array.from(
+      new Set([...(e.vacationPrefs?.tags ?? []), ...(entry.prefs?.tags ?? [])])
+    );
+    const mergedPriority = Array.from(
+      new Set([
+        ...(e.vacationPrefs?.priorityMonths ?? []),
+        ...(entry.prefs?.priorityMonths ?? []),
+      ])
+    );
+    const mergedPrefs: VacationPrefs | undefined =
+      e.vacationPrefs || entry.prefs
+        ? {
+            splitDays: e.vacationPrefs?.splitDays ?? entry.prefs?.splitDays,
+            priorityMonths: mergedPriority.length ? mergedPriority : undefined,
+            tags: mergedTags.length ? mergedTags : undefined,
+          }
+        : undefined;
     return {
       ...e,
       admissionDate: e.admissionDate ?? entry.admissionDate,
@@ -391,7 +407,7 @@ export function applyVacationReportDefaults(
           ...a,
           id: `acc-${e.id}-${a.periodStart}`,
         })),
-      vacationPrefs: e.vacationPrefs ?? entry.prefs,
+      vacationPrefs: mergedPrefs,
     };
   });
   return { employees: nextEmployees, stores: nextStores };
