@@ -176,7 +176,9 @@ export const MonthlyGrid: React.FC<MonthlyGridProps> = ({
                                       : undefined
                                   }
                                 >
-                                  {sched?.shiftLabel ?? '-'}
+                                  {sched?.absenceReason === 'ferias'
+                                    ? 'Férias'
+                                    : (sched?.shiftLabel ?? '-')}
                                 </span>
                               </td>
                             );

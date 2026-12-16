@@ -266,12 +266,16 @@ function buildEmployeeDayCells(params: {
       }
 
       if (sched.isOff) {
+        const sunClass =
+          da.dayOfWeek === 0 || da.isHoliday ? ' cell-sun' : '';
+        if (sched.absenceReason === 'ferias') {
+          return `<td class="cell-ferias${sunClass}"><span class="badge-ferias">FÉRIAS</span></td>`;
+        }
         if (da.isHoliday) {
           // Feriado: não entra na lista de folgas nem nas horas
           return `<td class="cell-off cell-sun"><span class="badge-feriado">FERIADO</span></td>`;
         }
         offDates.push(`${dayStr}/${monthNum} (${wk})`);
-        const sunClass = da.dayOfWeek === 0 ? ' cell-sun' : '';
         return `<td class="cell-off${sunClass}"><span class="badge-off">FOLGA</span></td>`;
       }
 
@@ -552,6 +556,10 @@ export async function exportScheduleToPdf(params: {
       Dia de descanso
     </span>
     <span class="leg-item">
+      <span class="leg-swatch" style="background:#fde68a;border-color:#f5c453"></span>
+      Férias
+    </span>
+    <span class="leg-item">
       <span class="reg reg-fixo">5x2</span> · Turno fixo
     </span>
     <span class="leg-item">
@@ -797,6 +805,7 @@ export async function exportScheduleToPdf(params: {
     tr.row-alt > td { background: #fafbfd; }
     tr.row-alt > td.cell-band,
     tr.row-alt > td.cell-off,
+    tr.row-alt > td.cell-ferias,
     tr.row-alt > td.cell-sun,
     tr.row-alt > td.cell-pj {
       background-image: none;
@@ -852,6 +861,7 @@ export async function exportScheduleToPdf(params: {
     .reg-pj { background: #f0e6fb; color: #7a3fb5; }
     .cell-off { background: #fdf1f1 !important; }
     .cell-sun { background: #f1f6fc !important; }
+    .cell-ferias { background: #fff7ed !important; }
     .badge-off {
       display: inline-block;
       background: #f6d3d3;
@@ -885,6 +895,18 @@ export async function exportScheduleToPdf(params: {
       font-size: 6.5pt;
       letter-spacing: 0.3px;
       padding: 1.5px 3.5px;
+      border-radius: 1.1mm;
+      white-space: nowrap;
+      line-height: 1.2;
+    }
+    .badge-ferias {
+      display: inline-block;
+      background: #fde68a;
+      color: #92400e;
+      font-weight: 750;
+      font-size: 6.2pt;
+      letter-spacing: 0.2px;
+      padding: 1.5px 2.5px;
       border-radius: 1.1mm;
       white-space: nowrap;
       line-height: 1.2;
@@ -1583,6 +1605,7 @@ export function exportScheduleToCsv(params: {
 
       if (!sched) return '-';
       if (sched.isOff) {
+        if (sched.absenceReason === 'ferias') return 'FÉRIAS';
         if (da.isHoliday) return 'FERIADO';
         offDates.push(`${dayStr}/${monthNum} (${wk})`);
         if (da.dayOfWeek === 0) {
