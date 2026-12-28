@@ -323,7 +323,53 @@ function buildEmployeeDayCells(params: {
     .join('');
 }
 
-export async function exportScheduleToPdf(params: {
+export interface PdfExportOptions {
+  /** Título principal do PDF */
+  customTitle?: string;
+  /** Observação / nota exibida no documento */
+  notes?: string;
+  /** IDs dos integrantes incluídos (omitido = todos) */
+  employeeIds?: string[];
+  /** Dia inicial do recorte (inclusive) */
+  dayStart?: number;
+  /** Dia final do recorte (inclusive) */
+  dayEnd?: number;
+  /** Mostrar legenda de cores no cabeçalho */
+  showLegend: boolean;
+  /** Incluir Matriz de Escala & Folgas */
+  includeMatrix: boolean;
+  /** Incluir linhas de resumo do gestor (Folgas no dia + Equipe trabalhando) */
+  includeManagerSummary: boolean;
+  /** Mostrar coluna Resumo Mês na matriz */
+  showMonthTotals: boolean;
+  /** Incluir cartões de Datas de Folga por Funcionário */
+  includeOffCards: boolean;
+  /** Incluir tabela de Legenda de Turnos & Horários */
+  includeShiftLegend: boolean;
+  /** Incluir Resumo Executivo (KPIs de cobertura, alertas e equipe) */
+  includeExecutiveKpis: boolean;
+  /** Incluir Análise de Alertas & Lacunas por Dia */
+  includeAlertsAnalysis: boolean;
+  /** Incluir Análise de Distribuição por Setor */
+  includeSectorAnalysis: boolean;
+  /** Abrir cópia HTML para impressão em nova aba após baixar */
+  openPrintWindow: boolean;
+}
+
+export const DEFAULT_PDF_OPTIONS: PdfExportOptions = {
+  showLegend: true,
+  includeMatrix: true,
+  includeManagerSummary: true,
+  showMonthTotals: true,
+  includeOffCards: true,
+  includeShiftLegend: true,
+  includeExecutiveKpis: false,
+  includeAlertsAnalysis: false,
+  includeSectorAnalysis: false,
+  openPrintWindow: true,
+};
+
+export interface PdfExportParams {
   year: number;
   monthIndex: number;
   mode: ScheduleMode;
@@ -332,21 +378,259 @@ export async function exportScheduleToPdf(params: {
   cargos: Cargo[];
   setores: Setor[];
   dayAnalyses: DayAnalysis[];
-}) {
+  options?: Partial<PdfExportOptions>;
+}
+
+function buildExecutiveKpisHtml(params: {
+  store: StoreConfig;
+  employees: Employee[];
+  dayAnalyses: DayAnalysis[];
+  totalHoursMin: number;
+  totalOffDays: number;
+  totalVacationDays: number;
+}): string {
+  const {
+    store,
+    employees,
+    dayAnalyses,
+    totalHoursMin,
+    totalOffDays,
+    totalVacationDays,
+  } = params;
+  const cltCount = employees.filter((e) => e.contractType === 'CLT').length;
+  const pjCount = employees.filter((e) => e.contractType === 'PJ').length;
+
+  let openDays = 0;
+  let zeroAlertDays = 0;
+  let totalAlerts = 0;
+  let coveredSlots = 0;
+  let totalSlots = 0;
+
+  for (const da of dayAnalyses) {
+    const o = parseTimeToMinutes(da.effectiveOpenTime);
+    const c = parseTimeToMinutes(da.effectiveCloseTime);
+    if (c <= o) continue;
+    openDays++;
+    totalAlerts += da.alertCount;
+    if (da.alertCount === 0) zeroAlertDays++;
+    const openH = Math.floor(o / 60);
+    const closeH = Math.ceil(c / 60);
+    const minP =
+      da.dayOfWeek === 6 && store.saturdayMinPeople !== undefined
+        ? store.saturdayMinPeople
+        : store.minPeople;
+    for (const hc of da.hourlyCoverage) {
+      if (hc.hour >= openH && hc.hour < closeH) {
+        totalSlots++;
+        if (hc.total >= minP) coveredSlots++;
+      }
+    }
+  }
+
+  const coveragePct =
+    totalSlots > 0 ? Math.round((coveredSlots / totalSlots) * 100) : 100;
+  const covClass =
+    coveragePct >= 90 ? 'kpi-ok' : coveragePct >= 75 ? 'kpi-warn' : 'kpi-bad';
+
+  return `
+  <div class="section-head">
+    <h2 class="section-title">Resumo Executivo &amp; Indicadores</h2>
+    <div class="section-line"></div>
+  </div>
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-label">Cobertura da Operação</div>
+      <div class="kpi-val ${covClass}">${coveragePct}%</div>
+      <div class="kpi-sub">${zeroAlertDays}/${openDays} dias úteis sem alertas</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Alertas no Período</div>
+      <div class="kpi-val ${totalAlerts === 0 ? 'kpi-ok' : 'kpi-bad'}">${totalAlerts}</div>
+      <div class="kpi-sub">${totalAlerts === 0 ? 'Operação 100% coberta' : 'Lacunas ou abaixo do mínimo'}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Integrantes Selecionados</div>
+      <div class="kpi-val">${employees.length}</div>
+      <div class="kpi-sub">${cltCount} CLT · ${pjCount} PJ</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Horas &amp; Ausências</div>
+      <div class="kpi-val">${formatMinutesToColonDuration(totalHoursMin)}</div>
+      <div class="kpi-sub">${totalOffDays} folgas · ${totalVacationDays} dias de férias</div>
+    </div>
+  </div>`;
+}
+
+function buildAlertsAnalysisHtml(params: {
+  dayAnalyses: DayAnalysis[];
+  monthNum: string;
+}): string {
+  const { dayAnalyses, monthNum } = params;
+  const alertDays = dayAnalyses.filter((d) => d.alertCount > 0);
+
+  if (alertDays.length === 0) {
+    return `
+    <div class="section-head">
+      <h2 class="section-title">Análise de Alertas &amp; Lacunas</h2>
+      <div class="section-line"></div>
+    </div>
+    <div class="ok-banner">
+      Nenhum alerta de cobertura ou lacuna crítica no período selecionado — operação 100% dentro do mínimo exigido.
+    </div>`;
+  }
+
+  const rowsHtml = alertDays
+    .map((da) => {
+      const dayStr = `${String(da.day).padStart(2, '0')}/${monthNum} (${WEEKDAY_NAMES[da.dayOfWeek].slice(0, 3)})`;
+      const gaps: string[] = [];
+      for (const g of da.criticalGaps) {
+        if (g.intervals.length) {
+          gaps.push(
+            `${g.cargoName}: ${g.intervals.map((i) => i.label).join(', ')}`
+          );
+        }
+      }
+      if (da.belowMinIntervals.length) {
+        gaps.push(
+          `Abaixo do mín.: ${da.belowMinIntervals.map((i) => i.label).join(', ')}`
+        );
+      }
+      return `<tr>
+        <td class="an-strong">${escapeHtml(dayStr)}</td>
+        <td class="an-center">${da.alertCount}</td>
+        <td>${escapeHtml(gaps.join(' · ') || 'Alerta operacional')}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `
+  <div class="section-head">
+    <h2 class="section-title">Análise de Alertas &amp; Lacunas (${alertDays.length} dia(s))</h2>
+    <div class="section-line"></div>
+  </div>
+  <table class="an-table">
+    <thead>
+      <tr>
+        <th style="width:120px">Dia</th>
+        <th style="width:70px;text-align:center">Alertas</th>
+        <th>Detalhamento das Lacunas</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>`;
+}
+
+function buildSectorAnalysisHtml(params: {
+  setores: Setor[];
+  employees: Employee[];
+  dayAnalyses: DayAnalysis[];
+  store: StoreConfig;
+}): string {
+  const { setores, employees, dayAnalyses, store } = params;
+  const empSet = new Set(employees.map((e) => e.id));
+
+  const bySetor = new Map<
+    string,
+    { name: string; count: number; totalMin: number; offDays: number; vacDays: number }
+  >();
+
+  for (const emp of employees) {
+    const setor = setores.find((s) => s.id === emp.setorId);
+    const key = setor?.id ?? '__none__';
+    const cur = bySetor.get(key) ?? {
+      name: setor?.name ?? 'Sem setor',
+      count: 0,
+      totalMin: 0,
+      offDays: 0,
+      vacDays: 0,
+    };
+    cur.count += 1;
+    bySetor.set(key, cur);
+  }
+
+  for (const da of dayAnalyses) {
+    for (const s of da.schedules) {
+      if (!empSet.has(s.employee.id)) continue;
+      const key = setores.find((x) => x.id === s.employee.setorId)?.id ?? '__none__';
+      const cur = bySetor.get(key);
+      if (!cur) continue;
+      if (s.isOff) {
+        if (s.absenceReason === 'ferias') cur.vacDays += 1;
+        else cur.offDays += 1;
+      } else if (s.shift) {
+        cur.totalMin += workedMinutesForTotals(da.dayOfWeek, da.day, store, s);
+      }
+    }
+  }
+
+  const rowsHtml = [...bySetor.values()]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(
+      (r) => `<tr>
+      <td class="an-strong">${escapeHtml(r.name)}</td>
+      <td class="an-center">${r.count}</td>
+      <td class="an-center">${formatMinutesToColonDuration(r.totalMin)}</td>
+      <td class="an-center">${r.offDays}</td>
+      <td class="an-center">${r.vacDays}</td>
+    </tr>`
+    )
+    .join('');
+
+  return `
+  <div class="section-head">
+    <h2 class="section-title">Distribuição por Setor</h2>
+    <div class="section-line"></div>
+  </div>
+  <table class="an-table">
+    <thead>
+      <tr>
+        <th>Setor</th>
+        <th style="width:95px;text-align:center">Integrantes</th>
+        <th style="width:110px;text-align:center">Horas Totais</th>
+        <th style="width:90px;text-align:center">Folgas</th>
+        <th style="width:90px;text-align:center">Dias Férias</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>`;
+}
+
+export function buildSchedulePdfHtml(params: PdfExportParams): {
+  html: string;
+  fileBase: string;
+} {
   const {
     year,
     monthIndex,
     mode,
     store,
-    employees,
     cargos,
-    dayAnalyses,
+    setores,
+    options: rawOptions,
   } = params;
 
-  const weekdayHoursHtml = buildWeekdayHoursOverviewHtml({
-    store,
-    employees,
+  const opts: PdfExportOptions = {
+    ...DEFAULT_PDF_OPTIONS,
+    ...rawOptions,
+  };
+
+  const selectedIds = opts.employeeIds ? new Set(opts.employeeIds) : null;
+  const employees = selectedIds
+    ? params.employees.filter((e) => selectedIds.has(e.id))
+    : params.employees;
+
+  const dayAnalyses = params.dayAnalyses.filter((da) => {
+    if (opts.dayStart !== undefined && da.day < opts.dayStart) return false;
+    if (opts.dayEnd !== undefined && da.day > opts.dayEnd) return false;
+    return true;
   });
+
+  const weekdayHoursHtml = opts.includeShiftLegend
+    ? buildWeekdayHoursOverviewHtml({
+        store,
+        employees,
+      })
+    : '';
 
   const monthName = MONTH_NAMES[monthIndex];
   const monthNameUpper = monthName.toUpperCase();
@@ -357,7 +641,10 @@ export async function exportScheduleToPdf(params: {
     mode === '6x1' ? '44h/sem' : `${store.targetWeeklyHours5x2}h/sem`;
   const satOpen = store.saturdayOpenTime ?? '08:00';
   const satClose = store.saturdayCloseTime ?? '20:00';
-  const colSpan = dayAnalyses.length + 2;
+  const colSpan = dayAnalyses.length + (opts.showMonthTotals ? 2 : 1);
+  const docTitle =
+    opts.customTitle?.trim() ||
+    `Matriz de Escala & Folgas — ${monthName} ${year}`;
 
   const dayHeadersHtml = dayAnalyses
     .map((d) => {
@@ -475,20 +762,43 @@ export async function exportScheduleToPdf(params: {
           </div>
         </td>
         ${cellsHtml}
-        <td class="col-tot">
+        ${
+          opts.showMonthTotals
+            ? `<td class="col-tot">
           <div class="tot-off">${offDates.length} folgas</div>
           <div class="tot-hr">${totalHoursStr}</div>
-        </td>
+        </td>`
+            : ''
+        }
       </tr>`);
     });
   }
 
   const matrixRowsHtml = matrixParts.join('');
+  const activeEmpIds = new Set(employees.map((e) => e.id));
+
+  let totalHoursMinAll = 0;
+  let totalOffDaysAll = 0;
+  let totalVacationDaysAll = 0;
+  for (const da of dayAnalyses) {
+    for (const s of da.schedules) {
+      if (!activeEmpIds.has(s.employee.id)) continue;
+      if (s.isOff) {
+        if (s.absenceReason === 'ferias') totalVacationDaysAll += 1;
+        else totalOffDaysAll += 1;
+      } else if (s.shift) {
+        totalHoursMinAll += workedMinutesForTotals(da.dayOfWeek, da.day, store, s);
+      }
+    }
+  }
 
   const offSummaryRowHtml = dayAnalyses
     .map((da) => {
       const isSpecial = da.dayOfWeek === 0 || da.isHoliday;
-      const offPeople = da.schedules.filter((s) => s.isOff);
+      const filteredScheds = da.schedules.filter((s) =>
+        activeEmpIds.has(s.employee.id)
+      );
+      const offPeople = filteredScheds.filter((s) => s.isOff);
       const cellClass = `cell-mgr-off${isSpecial ? ' cell-mgr-sun-off' : ''}`;
       if (offPeople.length === 0) {
         return `<td class="${cellClass}"><span class="muted">—</span></td>`;
@@ -497,8 +807,8 @@ export async function exportScheduleToPdf(params: {
       // Quando todos folgam (ou domingo/feriado), lista um nome por linha
       const everyoneOff =
         isSpecial ||
-        offPeople.length >= da.schedules.length ||
-        da.schedules.every((s) => s.isOff || da.dayOfWeek === 0);
+        offPeople.length >= filteredScheds.length ||
+        filteredScheds.every((s) => s.isOff || da.dayOfWeek === 0);
 
       if (everyoneOff || isSpecial) {
         const names = offPeople.map(
@@ -525,11 +835,37 @@ export async function exportScheduleToPdf(params: {
     .map((da) => {
       const isSpecial = da.dayOfWeek === 0 || da.isHoliday;
       const count = da.schedules.filter(
-        (s) => !s.isOff && (!s.isPjFlexible || s.shift !== null)
+        (s) =>
+          activeEmpIds.has(s.employee.id) &&
+          !s.isOff &&
+          (!s.isPjFlexible || s.shift !== null)
       ).length;
       return `<td class="cell-mgr-cnt${isSpecial ? ' cell-mgr-sun-team' : ''}">${count}</td>`;
     })
     .join('');
+
+  const executiveKpisHtml = opts.includeExecutiveKpis
+    ? buildExecutiveKpisHtml({
+        store,
+        employees,
+        dayAnalyses,
+        totalHoursMin: totalHoursMinAll,
+        totalOffDays: totalOffDaysAll,
+        totalVacationDays: totalVacationDaysAll,
+      })
+    : '';
+
+  const alertsAnalysisHtml = opts.includeAlertsAnalysis
+    ? buildAlertsAnalysisHtml({ dayAnalyses, monthNum })
+    : '';
+
+  const sectorAnalysisHtml = opts.includeSectorAnalysis
+    ? buildSectorAnalysisHtml({ setores, employees, dayAnalyses, store })
+    : '';
+
+  const notesBannerHtml = opts.notes?.trim()
+    ? `<div class="notes-banner"><strong>Observação:</strong> ${escapeHtml(opts.notes.trim())}</div>`
+    : '';
 
   const employeeCardsHtml = employeeSummaryList
     .map((item) => {
@@ -1334,6 +1670,78 @@ export async function exportScheduleToPdf(params: {
     .hov-lunch-warn { color: #b45309; }
     .hov-lunch.muted { color: #94a3b8; font-weight: 600; }
 
+    .notes-banner {
+      margin: 0 0 3.5mm;
+      padding: 2mm 3.2mm;
+      border-radius: 1.5mm;
+      background: #eff6ff;
+      border: 0.3mm solid #bfdbfe;
+      color: #1e3a8a;
+      font-size: 7.5pt;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 2.5mm;
+      margin-bottom: 4mm;
+    }
+    .kpi-card {
+      background: #f8fafc;
+      border: 0.3mm solid #e2e8f0;
+      border-radius: 1.8mm;
+      padding: 2.5mm 3.2mm;
+    }
+    .kpi-label {
+      font-size: 6.2pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+    }
+    .kpi-val {
+      font-size: 13pt;
+      font-weight: 800;
+      color: #0f172a;
+      margin: 0.8mm 0;
+    }
+    .kpi-ok { color: #059669; }
+    .kpi-warn { color: #d97706; }
+    .kpi-bad { color: #e11d48; }
+    .kpi-sub { font-size: 6.5pt; color: #64748b; }
+    .ok-banner {
+      background: #ecfdf5;
+      border: 0.3mm solid #a7f3d0;
+      color: #065f46;
+      border-radius: 1.5mm;
+      padding: 2.4mm 3.5mm;
+      font-size: 7.5pt;
+      font-weight: 600;
+      margin-bottom: 4mm;
+    }
+    .an-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 4.5mm;
+      font-size: 7.2pt;
+    }
+    .an-table th {
+      background: #f1f5f9;
+      color: #334155;
+      font-weight: 700;
+      text-align: left;
+      padding: 1.8mm 2.5mm;
+      border: 0.25mm solid #cbd5e1;
+      font-size: 6.8pt;
+      text-transform: uppercase;
+    }
+    .an-table td {
+      padding: 1.6mm 2.5mm;
+      border: 0.25mm solid #e2e8f0;
+      color: #334155;
+    }
+    .an-strong { font-weight: 700; color: #0f172a; }
+    .an-center { text-align: center; font-weight: 600; }
+
     @media print {
       .no-print { display: none !important; }
       .export-root { width: auto !important; }
@@ -1351,7 +1759,7 @@ export async function exportScheduleToPdf(params: {
   ${missingCargoNote}
   <div class="header">
     <div>
-      <h1 class="title">Matriz de Escala &amp; Folgas — ${escapeHtml(monthName)} ${year}</h1>
+      <h1 class="title">${escapeHtml(docTitle)}</h1>
       <div class="subtitle">
         <strong>${escapeHtml(store.name || '—')}</strong>
         &nbsp;&nbsp;Escala ${modeLabel} (${hoursLabel})
@@ -1359,42 +1767,59 @@ export async function exportScheduleToPdf(params: {
         &nbsp;&nbsp;Sáb/Feriados: ${satOpen}–${satClose}
       </div>
     </div>
-    <div class="legend">${legendHtml}</div>
+    ${opts.showLegend ? `<div class="legend">${legendHtml}</div>` : ''}
   </div>
 
-  <div class="matrix-wrap">
+  ${notesBannerHtml}
+  ${executiveKpisHtml}
+
+  ${
+    opts.includeMatrix
+      ? `<div class="matrix-wrap">
   <table class="matrix">
     <thead>
       <tr>
         <th class="th-col-emp">Funcionário</th>
         ${dayHeadersHtml}
-        <th class="th-col-tot">Resumo Mês</th>
+        ${opts.showMonthTotals ? '<th class="th-col-tot">Resumo Mês</th>' : ''}
       </tr>
     </thead>
     <tbody>
       ${matrixRowsHtml}
-      <tr class="mgr-row">
+      ${
+        opts.includeManagerSummary
+          ? `<tr class="mgr-row">
         <td class="col-emp">Folgas no dia (Gestor)</td>
         ${offSummaryRowHtml}
-        <td class="col-tot">—</td>
+        ${opts.showMonthTotals ? '<td class="col-tot">—</td>' : ''}
       </tr>
       <tr class="mgr-row">
         <td class="col-emp">Equipe trabalhando</td>
         ${workingSummaryRowHtml}
-        <td class="col-tot">—</td>
-      </tr>
+        ${opts.showMonthTotals ? '<td class="col-tot">—</td>' : ''}
+      </tr>`
+          : ''
+      }
     </tbody>
   </table>
-  </div>
+  </div>`
+      : ''
+  }
 
-  <div class="section-head">
+  ${
+    opts.includeOffCards
+      ? `<div class="section-head">
     <h2 class="section-title">Datas de Folga por Funcionário (${escapeHtml(monthNameUpper)} ${year})</h2>
     <div class="section-line"></div>
   </div>
   <div class="cards-grid">
     ${employeeCardsHtml}
-  </div>
+  </div>`
+      : ''
+  }
 
+  ${sectorAnalysisHtml}
+  ${alertsAnalysisHtml}
   ${weekdayHoursHtml}
   </div>
 
@@ -1425,6 +1850,12 @@ export async function exportScheduleToPdf(params: {
 </html>`;
 
   const fileBase = `escala-folgas-${mode}-${MONTH_NAMES[monthIndex].toLowerCase()}-${year}`;
+  return { html, fileBase };
+}
+
+export async function exportScheduleToPdf(params: PdfExportParams) {
+  const { html, fileBase } = buildSchedulePdfHtml(params);
+  const openPrintWindow = params.options?.openPrintWindow ?? true;
 
   try {
     await renderHtmlToPdfDownload(html, `${fileBase}.pdf`);
@@ -1433,11 +1864,13 @@ export async function exportScheduleToPdf(params: {
     downloadTextFile(html, `${fileBase}.html`, 'text/html;charset=utf-8');
   }
 
-  const win = window.open('', '_blank', 'width=1400,height=900');
-  if (win) {
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
+  if (openPrintWindow) {
+    const win = window.open('', '_blank', 'width=1400,height=900');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    }
   }
 }
 

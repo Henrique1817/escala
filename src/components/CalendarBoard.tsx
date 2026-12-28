@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -30,7 +30,7 @@ import {
 } from '../utils/time';
 import { CoverageChart } from './CoverageChart';
 import { CustomSelect } from './CustomSelect';
-import { exportScheduleToPdf } from '../utils/exportSchedule';
+import { PdfExportModal } from './PdfExportModal';
 import { personColor } from '../utils/personColors';
 import { QuickPjCoverRequest } from './QuickPjCoverModal';
 
@@ -110,6 +110,7 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
   onAssignPjShift,
   onQuickCoverPj,
 }) => {
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const scheduleStartDay = getScheduleStartDay(year, monthIndex);
   const firstDayOffset = getDayOfWeek(year, monthIndex, scheduleStartDay);
   const selectedAnalysis =
@@ -188,21 +189,10 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                void exportScheduleToPdf({
-                  year,
-                  monthIndex,
-                  mode,
-                  store,
-                  employees,
-                  cargos,
-                  setores,
-                  dayAnalyses,
-                });
-              }}
+              onClick={() => setPdfModalOpen(true)}
               disabled={employees.length === 0}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40 transition-colors"
-              title="Baixar a matriz em PDF"
+              title="Personalizar e baixar a matriz em PDF"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Baixar PDF</span>
@@ -837,6 +827,20 @@ export const CalendarBoard: React.FC<CalendarBoardProps> = ({
             </div>
           </div>
         </aside>
+      )}
+
+      {pdfModalOpen && (
+        <PdfExportModal
+          year={year}
+          monthIndex={monthIndex}
+          mode={mode}
+          store={store}
+          employees={employees}
+          cargos={cargos}
+          setores={setores}
+          dayAnalyses={dayAnalyses}
+          onClose={() => setPdfModalOpen(false)}
+        />
       )}
     </div>
   );

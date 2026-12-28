@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Download,
   AlertTriangle,
@@ -29,7 +29,7 @@ import {
   formatCurrencyBRL,
   parseTimeToMinutes,
 } from '../utils/time';
-import { exportScheduleToPdf } from '../utils/exportSchedule';
+import { PdfExportModal } from './PdfExportModal';
 
 interface AnalyticsViewProps {
   year: number;
@@ -55,6 +55,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   mode,
   summaries,
 }) => {
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+
   // Comparação direta 6x1 vs 5x2 em horas produtivas
   const hoursComparison = useMemo(() => {
     let min6x1 = 0;
@@ -247,18 +249,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     });
   }, [dayAnalyses, store]);
 
-  // Exportar Matriz em PDF
+  // Exportar Matriz em PDF (abre modal de personalização)
   const handleExportPdf = () => {
-    void exportScheduleToPdf({
-      year,
-      monthIndex,
-      mode,
-      store,
-      employees,
-      cargos,
-      setores,
-      dayAnalyses,
-    });
+    setPdfModalOpen(true);
   };
 
   return (
@@ -598,6 +591,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </table>
         </div>
       </div>
+
+      {pdfModalOpen && (
+        <PdfExportModal
+          year={year}
+          monthIndex={monthIndex}
+          mode={mode}
+          store={store}
+          employees={employees}
+          cargos={cargos}
+          setores={setores}
+          dayAnalyses={dayAnalyses}
+          defaultIncludeAnalytics
+          onClose={() => setPdfModalOpen(false)}
+        />
+      )}
     </div>
   );
 };
