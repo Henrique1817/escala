@@ -804,29 +804,30 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
         return `<td class="${cellClass}"><span class="muted">—</span></td>`;
       }
 
-      // Quando todos folgam (ou domingo/feriado), lista um nome por linha
+      // Quando todos folgam (ou domingo/feriado), mostra selo compacto "Todos"
       const everyoneOff =
         isSpecial ||
         offPeople.length >= filteredScheds.length ||
         filteredScheds.every((s) => s.isOff || da.dayOfWeek === 0);
 
-      if (everyoneOff || isSpecial) {
+      if (everyoneOff) {
         const names = offPeople.map(
           (s) => s.employee.name.split(' ')[0] || s.employee.name
         );
         return `<td class="${cellClass}" title="${escapeHtml(names.join(', '))}">
-          <div class="mgr-names-stack">${names
-            .map((n) => `<span>${escapeHtml(n)}</span>`)
-            .join('')}</div>
+          <span class="mgr-all">Todos</span>
         </td>`;
       }
 
-      const shortNames = offPeople.map(
-        (s) => s.employee.name.split(' ')[0] || s.employee.name
-      );
+      const shortNames = offPeople.map((s) => {
+        const first = s.employee.name.split(' ')[0] || s.employee.name;
+        return first.length > 7 ? `${first.slice(0, 6)}.` : first;
+      });
       return `<td class="${cellClass}" title="${escapeHtml(shortNames.join(', '))}">
         <span class="mgr-n">${offPeople.length}</span>
-        <span class="mgr-names">${escapeHtml(shortNames.join(', '))}</span>
+        <div class="mgr-names-stack">${shortNames
+          .map((n) => `<span>${escapeHtml(n)}</span>`)
+          .join('')}</div>
       </td>`;
     })
     .join('');
@@ -867,30 +868,39 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
     ? `<div class="notes-banner"><strong>Observação:</strong> ${escapeHtml(opts.notes.trim())}</div>`
     : '';
 
-  const employeeCardsHtml = employeeSummaryList
-    .map((item) => {
-      const tag = contractTag(item.emp, mode);
-      const tags =
-        item.offDates.length > 0
-          ? item.offDates
-              .map((d) => `<span class="off-tag">${escapeHtml(d)}</span>`)
-              .join('')
-          : '<span class="muted">—</span>';
-      const nameClass = item.emp.isSimulatedHire
-        ? 'card-name card-name-hire'
-        : 'card-name';
-      return `<div class="emp-card">
-        <div class="emp-card-head">
-          <strong class="${nameClass}">${escapeHtml(item.emp.name || '—')}</strong>
-          <span>${escapeHtml(item.groupLabel)} (${tag.label}) · ${item.totalHours || '—'}</span>
-        </div>
-        <div class="emp-card-offs">
-          <span class="offs-label">Folgas (${item.offDates.length}):</span>
-          <span class="offs-tags">${tags}</span>
-        </div>
-      </div>`;
-    })
-    .join('');
+  const employeeCardItems = employeeSummaryList.map((item) => {
+    const tag = contractTag(item.emp, mode);
+    const tags =
+      item.offDates.length > 0
+        ? item.offDates
+            .map((d) => `<span class="off-tag">${escapeHtml(d)}</span>`)
+            .join('')
+        : '<span class="muted">—</span>';
+    const nameClass = item.emp.isSimulatedHire
+      ? 'card-name card-name-hire'
+      : 'card-name';
+    return `<div class="emp-card">
+      <div class="emp-card-head">
+        <strong class="${nameClass}">${escapeHtml(item.emp.name || '—')}</strong>
+        <span>${escapeHtml(item.groupLabel)} (${tag.label}) · ${item.totalHours || '—'}</span>
+      </div>
+      <div class="emp-card-offs">
+        <span class="offs-label">Folgas (${item.offDates.length}):</span>
+        <span class="offs-tags">${tags}</span>
+      </div>
+    </div>`;
+  });
+
+  // Agrupa cartões em linhas de 3 para quebra de página limpa (nunca corta um cartão ao meio)
+  const employeeCardRows: string[] = [];
+  for (let i = 0; i < employeeCardItems.length; i += 3) {
+    employeeCardRows.push(
+      `<div class="cards-grid cards-row" data-pdf-block>${employeeCardItems
+        .slice(i, i + 3)
+        .join('')}</div>`
+    );
+  }
+  const employeeCardsHtml = employeeCardRows.join('');
 
   const legendHtml = `
     <span class="leg-item">
@@ -937,9 +947,6 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
 <head>
   <meta charset="UTF-8" />
   <title>Escala ${escapeHtml(monthName)} ${year} — ${escapeHtml(store.name)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&display=swap" rel="stylesheet" />
   <style>
     @page {
       size: A3 landscape;
@@ -951,8 +958,7 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
       padding: 0;
       background: #ffffff;
       color: #1f2937;
-      font-family: 'Inter', 'DejaVu Sans', sans-serif;
-      font-feature-settings: "tnum" 1;
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -989,10 +995,9 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
       width: 1600px;
       max-width: none;
       background: #fff;
-      padding: 0;
+      padding: 0 0 8px 0;
       color: #1f2937;
-      font-family: 'Inter', 'DejaVu Sans', sans-serif;
-      font-feature-settings: "tnum" 1;
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -1047,7 +1052,7 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
     .matrix-wrap {
       border: 0.25mm solid #d5dde7;
       border-radius: 2mm;
-      overflow: hidden;
+      overflow: visible;
       width: 100%;
     }
     table.matrix {
@@ -1058,16 +1063,15 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
     }
     table.matrix th, table.matrix td {
       border: 0.18mm solid #e1e7ee;
-      padding: 1px;
+      padding: 2px 1px;
       text-align: center;
       vertical-align: middle;
-      overflow: hidden;
     }
     table.matrix thead th {
       background: #f7f9fb;
       color: #1e293b;
       font-weight: 700;
-      padding: 2px 1px;
+      padding: 4px 1px 5px;
     }
     th.th-col-emp {
       width: 150px;
@@ -1099,14 +1103,14 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
     }
     .d-fer {
       display: inline-block;
-      margin-top: 1px;
-      font-size: 5.4pt;
+      margin-top: 2px;
+      font-size: 5.5pt;
       font-weight: 700;
       color: #ffffff;
       background: #2f6fbf;
       border-radius: 0.7mm;
-      padding: 0.5px 3px;
-      line-height: 1.2;
+      padding: 1px 3px;
+      line-height: 1.15;
     }
     tr.group-row td {
       background: #f1f5f9 !important;
@@ -1297,48 +1301,56 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
       white-space: nowrap;
       line-height: 1.15;
     }
+    .mgr-row td {
+      padding: 4px 2px !important;
+    }
     .mgr-row .col-emp {
       font-size: 8.3pt;
       font-weight: 700;
       color: #1e3a5f;
       background: #f8fafc !important;
+      padding: 4px 6px !important;
     }
     .cell-mgr-off {
       font-size: 6.4pt;
       font-weight: 600;
       color: #991b1b;
-      line-height: 1.15;
-      padding: 2px 1px !important;
+      line-height: 1.2;
+      padding: 3px 1px !important;
       background: #f8fafc !important;
     }
     .cell-mgr-sun-off {
       background: #f3e9ea !important;
-      vertical-align: top;
+      vertical-align: middle;
+    }
+    .mgr-all {
+      display: inline-block;
+      font-size: 6.2pt;
+      font-weight: 700;
+      color: #991b1b;
+      background: #f6d3d3;
+      border-radius: 1mm;
+      padding: 1px 3px;
+      line-height: 1.2;
     }
     .mgr-n {
       display: block;
-      font-size: 9pt;
+      font-size: 8.5pt;
       font-weight: 800;
       color: #b23a3e;
-    }
-    .mgr-names {
-      display: block;
-      font-size: 5.8pt;
-      line-height: 1.15;
-      max-height: 22px;
-      overflow: hidden;
+      line-height: 1.1;
+      margin-bottom: 1px;
     }
     .mgr-names-stack {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 0;
-      font-size: 5.6pt;
+      gap: 0.5px;
+      font-size: 5.8pt;
       font-weight: 600;
       color: #991b1b;
       line-height: 1.2;
       white-space: nowrap;
-      overflow: visible;
     }
     .cell-mgr-cnt {
       font-size: 9pt;
@@ -1346,6 +1358,7 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
       color: #1e293b;
       white-space: nowrap;
       background: #f8fafc !important;
+      padding: 4px 2px !important;
     }
     .cell-mgr-sun-team { background: #e9f0f8 !important; }
     .muted { color: #94a3b8; }
@@ -1374,6 +1387,12 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
       grid-template-columns: repeat(3, 1fr);
       gap: 2.6mm;
       width: 100%;
+    }
+    .cards-row {
+      margin-bottom: 2.6mm;
+    }
+    .cards-row:last-child {
+      margin-bottom: 0;
     }
     .emp-card {
       border: 0.25mm solid #dbe2ea;
@@ -1757,7 +1776,7 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
 
   <div class="export-root" id="export-root">
   ${missingCargoNote}
-  <div class="header">
+  <div class="header" data-pdf-block>
     <div>
       <h1 class="title">${escapeHtml(docTitle)}</h1>
       <div class="subtitle">
@@ -1770,12 +1789,12 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
     ${opts.showLegend ? `<div class="legend">${legendHtml}</div>` : ''}
   </div>
 
-  ${notesBannerHtml}
-  ${executiveKpisHtml}
+  ${notesBannerHtml ? `<div data-pdf-block>${notesBannerHtml}</div>` : ''}
+  ${executiveKpisHtml ? `<div data-pdf-block>${executiveKpisHtml}</div>` : ''}
 
   ${
     opts.includeMatrix
-      ? `<div class="matrix-wrap">
+      ? `<div class="matrix-wrap" data-pdf-block>
   <table class="matrix">
     <thead>
       <tr>
@@ -1808,19 +1827,17 @@ export function buildSchedulePdfHtml(params: PdfExportParams): {
 
   ${
     opts.includeOffCards
-      ? `<div class="section-head">
+      ? `<div class="section-head" data-pdf-block data-pdf-keep-with-next>
     <h2 class="section-title">Datas de Folga por Funcionário (${escapeHtml(monthNameUpper)} ${year})</h2>
     <div class="section-line"></div>
   </div>
-  <div class="cards-grid">
-    ${employeeCardsHtml}
-  </div>`
+  ${employeeCardsHtml}`
       : ''
   }
 
-  ${sectorAnalysisHtml}
-  ${alertsAnalysisHtml}
-  ${weekdayHoursHtml}
+  ${sectorAnalysisHtml ? `<div data-pdf-block>${sectorAnalysisHtml}</div>` : ''}
+  ${alertsAnalysisHtml ? `<div data-pdf-block>${alertsAnalysisHtml}</div>` : ''}
+  ${weekdayHoursHtml ? `<div data-pdf-block>${weekdayHoursHtml}</div>` : ''}
   </div>
 
   <script>
@@ -1918,17 +1935,32 @@ async function renderHtmlToPdfDownload(html: string, filename: string) {
   if (toolbar) toolbar.style.display = 'none';
 
   const fullHeight = Math.max(root.scrollHeight, root.offsetHeight, 900);
-  iframe.style.height = `${fullHeight + 24}px`;
+  iframe.style.height = `${fullHeight + 48}px`;
   await new Promise((r) => setTimeout(r, 80));
 
+  const SCALE = 2;
+  const rootRect = root.getBoundingClientRect();
+  const blockEls = Array.from(
+    root.querySelectorAll<HTMLElement>('[data-pdf-block]')
+  );
+  const blockRects = blockEls.map((el) => {
+    const r = el.getBoundingClientRect();
+    return {
+      top: Math.max(0, Math.round((r.top - rootRect.top) * SCALE)),
+      bottom: Math.round((r.bottom - rootRect.top) * SCALE),
+      keepWithNext: el.hasAttribute('data-pdf-keep-with-next'),
+    };
+  });
+
   const canvas = await html2canvas(root, {
-    scale: 2,
+    scale: SCALE,
     useCORS: true,
     logging: false,
     backgroundColor: '#ffffff',
     width: RENDER_WIDTH,
+    height: fullHeight + 12,
     windowWidth: RENDER_WIDTH,
-    windowHeight: fullHeight + 24,
+    windowHeight: fullHeight + 48,
     scrollX: 0,
     scrollY: 0,
   });
@@ -1947,16 +1979,58 @@ async function renderHtmlToPdfDownload(html: string, filename: string) {
   const usableWidth = pageWidth - marginX * 2;
   const usableHeight = pageHeight - marginTop - marginBottom;
 
-  // Largura fixa na página; altura pode ocupar várias páginas (sem encolher)
   const imgWidth = usableWidth;
-  const imgHeight = (canvas.height * imgWidth) / canvas.width;
-  const pageCount = Math.max(1, Math.ceil(imgHeight / usableHeight));
-  const pxPerPage = Math.floor(canvas.height / pageCount);
+  const maxPxPerPage = Math.floor((usableHeight * canvas.width) / imgWidth);
 
-  for (let page = 0; page < pageCount; page++) {
+  // Calcula fatias de página respeitando os limites de cada bloco (nunca corta cartões/títulos ao meio)
+  const slices: { startY: number; endY: number }[] = [];
+  if (blockRects.length === 0) {
+    for (let y = 0; y < canvas.height; y += maxPxPerPage) {
+      slices.push({ startY: y, endY: Math.min(canvas.height, y + maxPxPerPage) });
+    }
+  } else {
+    let pageStart = 0;
+    let i = 0;
+    while (i < blockRects.length) {
+      const b = blockRects[i];
+      // Se este bloco é um cabeçalho de seção (keepWithNext), garante que o próximo bloco caiba junto
+      const effectiveBottom =
+        b.keepWithNext && i + 1 < blockRects.length
+          ? blockRects[i + 1].bottom
+          : b.bottom;
+
+      if (effectiveBottom - pageStart <= maxPxPerPage) {
+        i++;
+        continue;
+      }
+
+      // Se já temos conteúdo nesta página antes deste bloco, fecha a página limpa antes dele
+      if (b.top > pageStart) {
+        slices.push({ startY: pageStart, endY: b.top });
+        pageStart = b.top;
+        continue;
+      }
+
+      // Bloco individual maior que 1 página inteira: fatia em segmentos de maxPxPerPage
+      let y = pageStart;
+      while (y < b.bottom) {
+        const nextY = Math.min(b.bottom, y + maxPxPerPage);
+        slices.push({ startY: y, endY: nextY });
+        y = nextY;
+      }
+      pageStart = b.bottom;
+      i++;
+    }
+    if (pageStart < canvas.height) {
+      slices.push({ startY: pageStart, endY: canvas.height });
+    }
+  }
+
+  for (let page = 0; page < slices.length; page++) {
+    const { startY, endY } = slices[page];
+    const srcH = endY - startY;
+    if (srcH <= 4) continue;
     if (page > 0) pdf.addPage();
-    const srcY = page * pxPerPage;
-    const srcH = Math.min(pxPerPage, canvas.height - srcY);
     const slice = document.createElement('canvas');
     slice.width = canvas.width;
     slice.height = srcH;
@@ -1967,7 +2041,7 @@ async function renderHtmlToPdfDownload(html: string, filename: string) {
     ctx.drawImage(
       canvas,
       0,
-      srcY,
+      startY,
       canvas.width,
       srcH,
       0,
